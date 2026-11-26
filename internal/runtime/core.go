@@ -26,8 +26,9 @@ type Core struct {
 	conn   coreTransport
 	hello  coreHello
 	closed bool
-	// Event streams own dedicated connections; Close ends them with the Core.
-	eventStreams map[*coreEventStream]struct{}
+	// Event and terminal streams own connections; Close ends them with the Core.
+	eventStreams    map[*coreEventStream]struct{}
+	terminalStreams map[*coreTerminalController]struct{}
 
 	inputMu   sync.Mutex
 	inputs    map[string]*coreInputStream
@@ -146,11 +147,19 @@ func (c *Core) Close() error {
 		streams = append(streams, stream)
 	}
 	c.eventStreams = nil
+	terminals := make([]*coreTerminalController, 0, len(c.terminalStreams))
+	for terminal := range c.terminalStreams {
+		terminals = append(terminals, terminal)
+	}
+	c.terminalStreams = nil
 	c.connMu.Unlock()
-	// Event streams close their own dedicated connections, outside connMu so
+	// Streams close their own dedicated connections, outside connMu so
 	// their Close can forget themselves here.
 	for _, stream := range streams {
 		_ = stream.Close()
+	}
+	for _, terminal := range terminals {
+		_ = terminal.Close()
 	}
 	c.closeCoreInputs()
 	if conn != nil {

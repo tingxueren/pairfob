@@ -10,6 +10,7 @@ import (
 // later DATA is live output. Frame sizes follow the viewer's grid, or the
 // core's own RESIZE frame when another viewer changed it.
 type coreTerminalController struct {
+	core    *Core
 	conn    coreTransport
 	channel uint32
 	items   <-chan coreStreamItem
@@ -38,27 +39,36 @@ func (c *Core) OpenTerminal(ctx context.Context, open TerminalOpen) (TerminalCon
 	if !ValidTerminalSize(open.Cols, open.Rows) {
 		return nil, invalidFault(operation, "invalid terminal target or size")
 	}
-	conn, hello, err := c.connection(ctx)
+	// A short background RPC may time out and discard the shared control
+	// connection. A live viewer owns its connection so that read cannot detach it.
+	conn, hello, err := c.independentConnection(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if err := coreRequireMethod(hello, operation, "terminal.attach"); err != nil {
+		_ = conn.Close()
 		return nil, err
 	}
 	frames, ok := conn.(coreFrameTransport)
 	if !ok {
+		_ = conn.Close()
 		return nil, unsupported(operation, "terminal streams are unsupported by the terminal core")
 	}
 	// Takeover has no core equivalent: an attach is a viewer, and the core
 	// already arbitrates the program's real grid between viewers.
 	channel, items, err := frames.OpenOutput(ctx, terminal, open.Cols, open.Rows)
 	if err != nil {
-		return nil, c.endCall(conn, operation, err, false, false)
+		_ = conn.Close()
+		return nil, coreFault(operation, err, false, false)
 	}
 	controller := &coreTerminalController{
-		conn: conn, channel: channel, items: items,
+		core: c, conn: conn, channel: channel, items: items,
 		events: make(chan TerminalEvent, 16), closed: make(chan struct{}),
 		width: open.Cols, height: open.Rows,
+	}
+	if !c.trackTerminalStream(controller) {
+		_ = controller.Close()
+		return nil, coreClosedFault(operation)
 	}
 	go controller.read()
 	return controller, nil
@@ -68,6 +78,7 @@ func (t *coreTerminalController) Events() <-chan TerminalEvent { return t.events
 
 func (t *coreTerminalController) read() {
 	defer close(t.events)
+	defer t.Close()
 	var sequence uint64
 	for {
 		select {
@@ -174,8 +185,34 @@ func (t *coreTerminalController) Close() error {
 	t.closeOnce.Do(func() {
 		close(t.closed)
 		err = t.conn.CloseInput(t.channel)
+		closeErr := t.conn.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if t.core != nil {
+			t.core.forgetTerminalStream(t)
+		}
 	})
 	return err
+}
+
+func (c *Core) trackTerminalStream(terminal *coreTerminalController) bool {
+	c.connMu.Lock()
+	defer c.connMu.Unlock()
+	if c.closed {
+		return false
+	}
+	if c.terminalStreams == nil {
+		c.terminalStreams = make(map[*coreTerminalController]struct{})
+	}
+	c.terminalStreams[terminal] = struct{}{}
+	return true
+}
+
+func (c *Core) forgetTerminalStream(terminal *coreTerminalController) {
+	c.connMu.Lock()
+	delete(c.terminalStreams, terminal)
+	c.connMu.Unlock()
 }
 
 func coreTerminalClosedFault(operation string) error {
