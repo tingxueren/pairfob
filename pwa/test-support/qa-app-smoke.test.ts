@@ -140,8 +140,8 @@ function mountStableApp(): void {
 }
 
 /** Bounded observable wait: real settlement, never a fixed sleep. */
-async function waitUntil(predicate: () => boolean, label: string): Promise<void> {
-  for (let attempt = 0; attempt < 50; attempt++) {
+async function waitUntil(predicate: () => boolean, label: string, attempts = 50): Promise<void> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     if (predicate()) return;
     await act(async () => { await new Promise((done) => setTimeout(done, 10)); });
   }
@@ -356,10 +356,11 @@ test("attachment QA scenes seed the tray in every state", async () => {
   }
   const relay = await prepareScene("guided-attachments-relay");
   try {
+    await waitUntil(() => document.querySelectorAll(".attach-chip.is-ready").length === 2, "relay attachments uploaded", 500);
     const chips = [...document.querySelectorAll(".attach-tray .attach-chip")];
     expect(chips).toHaveLength(2);
-    expect(chips.every((chip) => chip.classList.contains("is-waiting"))).toBeTrue();
-    expect(document.querySelector(".attach-lead .attach-lead-btn")).not.toBeNull();
+    expect(chips.every((chip) => chip.classList.contains("is-ready"))).toBeTrue();
+    expect(document.querySelector(".attach-lead .attach-lead-btn")).toBeNull();
   } finally {
     await teardownScene(relay, false);
   }

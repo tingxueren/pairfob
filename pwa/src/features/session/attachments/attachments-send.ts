@@ -7,9 +7,9 @@
  */
 import { composeDraft, composeStore } from "../compose-store";
 import { sessionStore } from "../session-store";
-import { attachmentP2PReady, currentAttachmentScope } from "./attachments-context";
+import { attachmentConnectionReady, currentAttachmentScope } from "./attachments-context";
 import type { AttachmentScope } from "./attach-model";
-import { subscribeAttachmentP2P } from "./attachments-connection";
+import { subscribeAttachmentConnection } from "./attachments-connection";
 import { removeItem } from "./attachments-controller";
 import { attachmentScopeKey, attachmentsStore } from "./attachments-store";
 import { summarizeForSend } from "./attachments-tray-model";
@@ -29,19 +29,19 @@ export type SendAttachmentsState = {
   pending: number;
   /** Mean progress 0–100 of the pending ones (100 when none). */
   pendingPercent: number;
-  /** Attachments that cannot finish without the reader (failed, paused, waiting for P2P). */
+  /** Attachments that cannot finish without the reader (failed, paused, waiting for the connection). */
   blocked: number;
   /** Display names of the blocked ones, for the "not finished" prompt. */
   blockedNames: readonly string[];
-  /** True when every blocked item is only waiting for a direct connection. */
-  waitingP2P: boolean;
+  /** True when every blocked item is only waiting for a verified connection. */
+  waitingConnection: boolean;
   /** Items in the tray. */
   total: number;
 };
 
 const EMPTY: SendAttachmentsState = Object.freeze({
   readyPaths: Object.freeze([]), pending: 0, pendingPercent: 100, blocked: 0,
-  blockedNames: Object.freeze([]), waitingP2P: false, total: 0,
+  blockedNames: Object.freeze([]), waitingConnection: false, total: 0,
 });
 
 let cached: SendAttachmentsState = EMPTY;
@@ -56,7 +56,7 @@ export function sendAttachmentsState(): SendAttachmentsState {
     cachedSignature = "";
     return EMPTY;
   }
-  const summary = summarizeForSend(items, { p2pReady: attachmentP2PReady(), draft: composeDraft() });
+  const summary = summarizeForSend(items, { connectionReady: attachmentConnectionReady(), draft: composeDraft() });
   const signature = JSON.stringify(summary);
   if (signature === cachedSignature) return cached;
   cachedSignature = signature;
@@ -70,7 +70,7 @@ export function sendAttachmentsState(): SendAttachmentsState {
 
 /**
  * Fires on anything that can change the snapshot: the queue, the tray's
- * hidden rows, the direct connection, the open pane and the draft (a path
+ * hidden rows, the connection, the open pane and the draft (a path
  * placed in the body stops being appended). Listeners compare snapshots, so
  * spurious calls are cheap.
  */
@@ -78,7 +78,7 @@ export function subscribeSendAttachments(listener: () => void): () => void {
   const stops = [
     attachmentsStore.subscribe(listener),
     subscribeTrayState(listener),
-    subscribeAttachmentP2P(listener),
+    subscribeAttachmentConnection(listener),
     sessionStore.subscribe(listener),
     composeStore.subscribe(listener),
   ];
@@ -94,7 +94,7 @@ export function markAttachmentsSent(scope: AttachmentScope | null = currentAttac
   }
 }
 
-/** Retry failed / resume paused items; connect P2P when that is what they wait for. */
+/** Retry failed / resume paused items; reconnect when that is what they wait for. */
 export function retryBlockedAttachments(): void {
   const scope = currentAttachmentScope();
   if (scope) void continueBlocked(scope);
@@ -104,7 +104,7 @@ export function retryBlockedAttachments(): void {
 export function dropBlockedAttachments(): void {
   const scope = currentAttachmentScope();
   if (!scope) return;
-  discardAttachments(scope, blockedRowIds(attachmentScopeKey(scope), attachmentP2PReady()));
+  discardAttachments(scope, blockedRowIds(attachmentScopeKey(scope), attachmentConnectionReady()));
 }
 
 /**

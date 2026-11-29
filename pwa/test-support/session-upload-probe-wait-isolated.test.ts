@@ -122,7 +122,7 @@ function gatePending(live: Live): number {
 
 async function withSession(
   run: (live: Live, wire: ProbeWire) => Promise<void>,
-  options: { p2p?: boolean } = {},
+  options: { relay?: boolean } = {},
 ): Promise<void> {
   relay = new ProbeWire("relay", 1);
   direct = new ProbeWire("p2p", 2);
@@ -133,7 +133,7 @@ async function withSession(
     active = relay;
     // The failed-switch scenario starts on Relay; transfer/probe cases
     // establish P2P through the production switch barrier.
-    if (!options.p2p) {
+    if (!options.relay) {
       const switching = live.switchTransport("p2p");
       const commit = await relay.wait("TransportCommit") as { id: string; params: { attempt_id: string } };
       relay.reply(commit, { attempt_id: commit.params.attempt_id, route_id: bytesToHex(direct.route), transport: "webrtc" });
@@ -170,6 +170,27 @@ test("probe on the healthy same epoch pauses an unsent V2 write, sends zero fram
   expect(state.chunk_bytes).toBe(131_072);
   expect(wire.requests.filter((entry) => entry.op === "WorkspaceUploadWriteV2")).toHaveLength(1);
 }));
+
+test("relay probe on the healthy same epoch pauses an unsent V2 write, sends zero frames, then dispatches exactly once", () => withSession(async (live, wire) => {
+  wire.hold = true;
+  live.reconnectNow("path");
+  expect(live.isChecking()).toBe(true);
+  const blocked = live.workspaceUploadWriteV2(writeInput(0));
+  await settle();
+  expect(gatePending(live)).toBe(1);
+  expect(uploadOps(wire)).toEqual([]); // read-ahead config/snapshot may use relay
+
+  wire.confirmPing();
+  await waitConnected(live);
+  const [request] = await requestsFor("WorkspaceUploadWriteV2", 1);
+  expect(request.params).toMatchObject(writeInput(0));
+  expect(gatePending(live)).toBe(0);
+  wire.reply(request, v2State());
+  const state = await blocked;
+  expect(state.state).toBe("uploading");
+  expect(state.chunk_bytes).toBe(131_072);
+  expect(wire.requests.filter((entry) => entry.op === "WorkspaceUploadWriteV2")).toHaveLength(1);
+}, { relay: true }));
 
 test("a failed probe rejects the unsent legacy write visibly with zero frames", () => withSession(async (live, oldWire) => {
   oldWire.hold = true;
@@ -217,7 +238,7 @@ test("explicit close() settles a paused upload promptly (no 8s deadline) with ze
   expect(nonPingOps(wire)).toEqual([]);
 }));
 
-test("a failed P2P switch never permits file transfer on the surviving relay", () => withSession(async (live, wire) => {
+test("a failed P2P switch rejects uploads during the switch and permits a fresh upload on relay", () => withSession(async (live, wire) => {
   const switching = live.switchTransport("p2p");
   const commit = (await wire.wait("TransportCommit")) as { id: string };
   expect(live.isConnected()).toBe(true); // relay itself never went through checking
@@ -230,9 +251,12 @@ test("a failed P2P switch never permits file transfer on the surviving relay", (
   await expect(switching).rejects.toThrow(/P2P|直连/);
   expect(live.isConnected()).toBe(true); // same epoch survived
 
-  await expect(live.workspaceUploadWriteV2(writeInput(1))).rejects.toThrow("P2P");
-  expect(uploadOps(wire)).toEqual([]);
-}, { p2p: true }));
+  const fresh = live.workspaceUploadWriteV2(writeInput(1));
+  const request = await wire.wait("WorkspaceUploadWriteV2") as { id: string };
+  wire.reply(request, v2State());
+  await expect(fresh).resolves.toMatchObject({ state: "uploading" });
+  expect(uploadOps(wire)).toEqual(["WorkspaceUploadWriteV2"]);
+}, { relay: true }));
 
 test("the bounded 8s wait rejects UNSENT with timeout and leaves no frames behind", () => withSession(async (live, wire) => {
   const realSetTimeout = globalThis.setTimeout;
@@ -330,14 +354,16 @@ test("the ready fast path is unchanged: upload begin/commit/cancel dispatch on b
 }));
 
 
-test("Relay blocks upload families while Status and cancellation remain usable", () => withSession(async (live, wire) => {
-  const input = { pane_id: PANE, upload_id: UPLOAD_ID, name: "a.bin", size: 262144, sha256: SHA, mime: "application/octet-stream" };
-  for (const send of [
-    () => live.workspaceUploadBegin(input), () => live.workspaceUploadBeginV2(input),
-    () => live.workspaceUploadWrite(writeInput(0)), () => live.workspaceUploadWriteV2(writeInput(0)),
-    () => live.workspaceUploadCommit(PANE, UPLOAD_ID), () => live.workspaceUploadCommitV2(PANE, UPLOAD_ID),
-  ]) await expect(send()).rejects.toThrow("P2P");
-  expect(uploadOps(wire)).toEqual([]);
+test("Relay supports upload writes, status and cancellation on both versions", () => withSession(async (live, wire) => {
+  for (const [version, write, state] of [
+    ["", () => live.workspaceUploadWrite(writeInput(0)), legacyState()],
+    ["V2", () => live.workspaceUploadWriteV2(writeInput(0)), v2State()],
+  ] as const) {
+    const sent = write();
+    const [request] = await requestsFor("WorkspaceUploadWrite" + version, 1);
+    wire.reply(request, state);
+    await sent;
+  }
   const status = live.workspaceUploadStatus(PANE, UPLOAD_ID);
   const [read] = await requestsFor("WorkspaceUploadStatus", 1);
   wire.reply(read, legacyState());
@@ -350,4 +376,37 @@ test("Relay blocks upload families while Status and cancellation remain usable",
   const [removeV2] = await requestsFor("WorkspaceUploadCancelV2", 1);
   wire.reply(removeV2, v2State({ state: "cancelled" }));
   await cancelV2;
-}, { p2p: true }));
+}, { relay: true }));
+
+test("relay uploads use both RPC versions without requiring a P2P upgrade", () => withSession(async (live, wire) => {
+  expect(live.isConnected()).toBe(true);
+  expect(gatePending(live)).toBe(0);
+
+  const beginV2 = live.workspaceUploadBeginV2({
+    pane_id: PANE, upload_id: UPLOAD_ID, name: "a.bin", size: 262_144,
+    sha256: SHA, mime: "application/octet-stream",
+  });
+  const [beginReq] = await requestsFor("WorkspaceUploadBeginV2", 1);
+  wire.reply(beginReq, v2State({ offset: 0 }));
+  await beginV2;
+
+  const commitV2 = live.workspaceUploadCommitV2(PANE, UPLOAD_ID);
+  const [commitReq] = await requestsFor("WorkspaceUploadCommitV2", 1);
+  wire.reply(commitReq, { ...v2State({ offset: 262_144, state: "committed" }),
+    path: "/repo/.pairfob/attachments/1b7f/a.bin", relative_path: ".pairfob/attachments/1b7f/a.bin",
+    name: "a.bin", mime: "application/octet-stream" });
+  await expect(commitV2).resolves.toBeDefined();
+
+  const beginLegacy = live.workspaceUploadBegin({
+    pane_id: PANE, upload_id: UPLOAD_ID, name: "b.bin", size: 262_144,
+    sha256: SHA, mime: "application/octet-stream",
+  });
+  const [legacyBeginReq] = await requestsFor("WorkspaceUploadBegin", 1);
+  wire.reply(legacyBeginReq, legacyState({ offset: 0 }));
+  await beginLegacy;
+
+  const cancelLegacy = live.workspaceUploadCancel(PANE, UPLOAD_ID);
+  const [cancelReq] = await requestsFor("WorkspaceUploadCancel", 1);
+  wire.reply(cancelReq, { ...legacyState({ state: "cancelled" }) });
+  await cancelLegacy;
+}, { relay: true }));

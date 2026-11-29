@@ -45,7 +45,7 @@ export type CompressionReason =
 export type AttachmentImageIntent = "photo" | "detail";
 
 /** Live transfer phases a row can report; absent on idle rows. */
-export type AttachmentTransferPhase = "waiting-p2p" | "persisting"
+export type AttachmentTransferPhase = "waiting-connection" | "persisting"
   | "queued"
   | "compressing"
   | "hashing"
@@ -55,7 +55,7 @@ export type AttachmentTransferPhase = "waiting-p2p" | "persisting"
   | "status";
 
 /** Stages surfaced through onStage: transfer phases after queue/compression. */
-export type AttachmentTransferStage = Exclude<AttachmentTransferPhase, "queued" | "compressing" | "waiting-p2p" | "persisting">;
+export type AttachmentTransferStage = Exclude<AttachmentTransferPhase, "queued" | "compressing" | "waiting-connection" | "persisting">;
 
 /** Pane ownership of an attachment queue. Root resolution stays server side. */
 export type AttachmentScope = {

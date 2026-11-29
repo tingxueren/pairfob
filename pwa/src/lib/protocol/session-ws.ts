@@ -542,13 +542,13 @@ class ReconnectingSession implements LiveSession {
     // migrated, never replayed, and no new upload is started automatically.
     const captured = { transport: this.transport, generation: this.switchGeneration };
     const check = (): boolean | Error => {
-      const verdict = this.uploadReadinessVerdict(captured, !op.startsWith("WorkspaceUploadCancel"));
+      const verdict = this.uploadReadinessVerdict(captured);
       if (verdict === null) return false;
       return verdict.ok ? true : verdict.error;
     };
     await this.uploadReadiness.wait(check);
     // Final synchronous identity/readiness gate on the original epoch.
-    const verdict = this.uploadReadinessVerdict(captured, !op.startsWith("WorkspaceUploadCancel"));
+    const verdict = this.uploadReadinessVerdict(captured);
     if (verdict === null || !verdict.ok) {
       throw verdict?.error ?? new ProtocolError("reconnecting", "连接正在恢复，本次上传操作未发送");
     }
@@ -563,7 +563,7 @@ class ReconnectingSession implements LiveSession {
    * null: still checking the same epoch (keep waiting); Error: the unsent
    * mutation must be rejected; ok: the exact same transport is live again.
    */
-  private uploadReadinessVerdict(captured: { transport: SessionTransport | null; generation: number }, requireDirect: boolean):
+  private uploadReadinessVerdict(captured: { transport: SessionTransport | null; generation: number }):
     { ok: true; transport: SessionTransport } | { ok: false; error: ProtocolError } | null {
     if (this.stopped) {
       return { ok: false, error: new ProtocolError("disconnected", "会话已关闭，本次上传操作未发送") };
@@ -582,11 +582,6 @@ class ReconnectingSession implements LiveSession {
     }
     if (captured.transport === null || this.transport !== captured.transport) {
       return { ok: false, error: new ProtocolError("disconnected", "连接已恢复到新的会话，本次上传操作未发送；请刷新确认后继续") };
-    }
-    // Status and cancellation remain available for reconciliation/cleanup.
-    // Begin, file bytes and commit must never use the relay.
-    if (requireDirect && captured.transport.kind !== "p2p") {
-      return { ok: false, error: new ProtocolError("disconnected", "文件上传仅支持 P2P 直连；请在设置中切换到 P2P，连接成功后手动重试或续传") };
     }
     if (this.checking) return null;
     return { ok: true, transport: captured.transport };

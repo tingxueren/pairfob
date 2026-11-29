@@ -28,7 +28,7 @@ function subscribeAttachAllowed(listener: () => void): () => void {
  * computer advertises file upload support.
  *
  * A tap opens the system picker directly. Picked files go straight to the
- * tray and upload as soon as a direct connection allows. The file input
+ * tray and upload as soon as the connection allows. The file input
  * itself is page-owned (see attach-picker): this button comes and goes with
  * the capability grant, and a selection must outlive it.
  */

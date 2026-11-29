@@ -9,14 +9,14 @@ import { progressPercent, safeCommittedPath, type AttachmentItem } from "./attac
 /**
  * One visual state per thumbnail. `processing` covers every step that runs
  * without the reader (queued behind another file, compressing, hashing,
- * cancelling); `waiting` needs a direct connection; `paused` needs the reader
+ * cancelling); `waiting` needs a verified connection; `paused` needs the reader
  * to continue; `failed` needs a retry or a status check.
  */
 export type TrayPhase = "processing" | "uploading" | "ready" | "waiting" | "paused" | "failed";
 
 export type TrayContext = {
-  /** A direct connection is up, so queued rows are about to start on their own. */
-  p2pReady: boolean;
+  /** A verified connection is up, so queued rows are about to start on their own. */
+  connectionReady: boolean;
   /** The current draft text; an in-body path counts only while it is still there. */
   draft: string;
 };
@@ -40,8 +40,8 @@ export function trayPhase(item: AttachmentItem, ctx: TrayContext): TrayPhase {
       if (item.scheduled) return "processing";
       // A restored row never starts by itself: the reader continues it.
       if (item.restored) return "paused";
-      // Otherwise it starts as soon as the direct connection is up.
-      return ctx.p2pReady ? "processing" : "waiting";
+      // Otherwise it starts as soon as the connection is up.
+      return ctx.connectionReady ? "processing" : "waiting";
   }
 }
 
@@ -105,7 +105,7 @@ export type SendSummary = {
   pendingPercent: number;
   blocked: number;
   blockedNames: string[];
-  waitingP2P: boolean;
+  waitingConnection: boolean;
   total: number;
 };
 
@@ -141,7 +141,7 @@ export function summarizeForSend(items: readonly AttachmentItem[], ctx: TrayCont
     pendingPercent,
     blocked: blockedNames.length,
     blockedNames,
-    waitingP2P: blockedNames.length > 0 && waitingOnly,
+    waitingConnection: blockedNames.length > 0 && waitingOnly,
     total: items.length,
   };
 }

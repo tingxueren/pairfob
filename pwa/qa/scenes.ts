@@ -153,7 +153,7 @@ export const scenes: FixtureScene[] = [
   { name: "guided-select", description: "Native text selection mode" },
   { name: "guided-row", description: "Selected rendered row action bar" },
   { name: "guided-attachments", description: "Attachment tray: in-body, ready, uploading, failed and restored items" },
-  { name: "guided-attachments-relay", description: "Attachment tray waiting for a direct connection" },
+  { name: "guided-attachments-relay", description: "Image and file uploads over the relay" },
   { name: "guided-live", description: "Live input: keys go straight to the terminal" },
   { name: "guided-live-expanded", description: "Live input with the terminal key pad open" },
   { name: "guided-icons", description: "Guided pane of a shell set up with a Nerd Font: Powerline prompt, file icons, status bar caps" },

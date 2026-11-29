@@ -9,7 +9,7 @@ import { setPhase, setSessionTransport, setTransportSwitching, applyOriginConfig
 import { attachLiveSession, setCredential } from "../../computers/catalog-store";
 import { applyCapabilities } from "../../operations/capabilities-store";
 import { selectPane } from "../session-store";
-import { checkUpload, startUpload, startAllQueued, settleTransferQueue, setAttachmentTransferPort } from "./attachments-controller";
+import { checkUpload, resumeUpload, startUpload, startAllQueued, settleTransferQueue, setAttachmentTransferPort } from "./attachments-controller";
 import { adoptIncoming, attachmentScopeKey, patchItem, queueSnapshot, resetAttachmentQueues, runtimeCheckpoint, runtimePreparedImage, setRuntimeCheckpoint } from "./attachments-store";
 import { resetAttachmentRecovery, setAttachmentJournalBackend } from "./attachments-recovery";
 import { setImagePreparer } from "./attachments-image";
@@ -63,28 +63,26 @@ afterEach(async () => {
 });
 
 // The controller itself never auto-starts; the tray's auto-start (see
-// attachment-tray.test.tsx) is what reacts to P2P returning.
-test("Relay queue does no compression or upload and P2P restoration never auto-starts it", async () => {
+// attachment-tray.test.tsx) is what reacts to the connection returning.
+test("Relay prepares and uploads images without switching the network preference", async () => {
   const [id] = adoptIncoming(key, scope, [file("a.jpg", true)]);
   setSessionTransport("relay"); startUpload(scope, id); await settleTransferQueue();
-  expect(prepared).toEqual([]); expect(uploads).toEqual([]);
-  expect(row(id)).toMatchObject({ status: "queued", scheduled: false, transferPhase: "waiting-p2p" });
-  setSessionTransport("p2p"); await pump(); expect(uploads).toEqual([]);
-  startUpload(scope, id); await settleTransferQueue();
   expect(prepared).toEqual(["a.jpg"]); expect(uploads).toHaveLength(1);
+  expect(row(id)).toMatchObject({ status: "committed", transferTransport: "relay" });
+  expect(switches).toBe(0);
 });
 
-test("one-ahead prepared image is reused; a third image never prepares after P2P loss", async () => {
+test("one-ahead prepared image is reused; a third image never prepares during a transport switch", async () => {
   const ids = adoptIncoming(key, scope, [file("a.jpg", true), file("b.jpg", true), file("c.jpg", true)]);
   const gate = deferred(), entered = deferred(); const upload = port.upload;
   port.upload = async (...args) => { entered.resolve(); await gate.promise; return upload(...args); };
   await startAllQueued(scope); await entered.promise; await pump();
   expect(prepared).toEqual(["a.jpg", "b.jpg"]);
   const cached = runtimePreparedImage(key, ids[1]); expect(cached).toBeTruthy();
-  await act(async () => { setSessionTransport("relay"); gate.resolve(); await settleTransferQueue(); });
+  await act(async () => { setTransportSwitching(true); gate.resolve(); await settleTransferQueue(); });
   expect(uploads).toHaveLength(1); expect(prepared).toEqual(["a.jpg", "b.jpg"]);
-  expect(row(ids[1]).transferPhase).toBe("waiting-p2p"); expect(row(ids[2]).transferPhase).toBe("waiting-p2p");
-  setSessionTransport("p2p"); await pump(); expect(uploads).toHaveLength(1);
+  expect(row(ids[1]).transferPhase).toBe("waiting-connection"); expect(row(ids[2]).transferPhase).toBe("waiting-connection");
+  setSessionTransport("relay"); setTransportSwitching(false); await pump(); expect(uploads).toHaveLength(1);
   await startAllQueued(scope); await settleTransferQueue();
   expect(prepared).toEqual(["a.jpg", "b.jpg", "c.jpg"]); expect(uploads).toHaveLength(3);
 });
@@ -96,6 +94,26 @@ test("read-only status works on Relay and never resumes", async () => {
   await act(async () => { await checkUpload(scope, id); await settleTransferQueue(); });
   expect(inspections).toBe(1); expect(uploads).toHaveLength(0);
   expect(row(id)).toMatchObject({ status: "error", recoverable: true, acknowledged: 1 });
+});
+
+test("a paused file resumes explicitly on relay using its checkpoint and exact bytes", async () => {
+  const f = file("resume.bin"), cp = checkpoint(f);
+  const [id] = adoptIncoming(key, scope, [f]);
+  setRuntimeCheckpoint(key, id, cp);
+  patchItem(key, id, { status: "error", recoverable: true, acknowledged: 1 });
+  setSessionTransport("relay");
+  let resumed = 0;
+  port.resume = async (owner, saved, bytes) => {
+    expect(owner).toBe(session); expect(saved).toEqual(cp); expect(bytes).toBe(f);
+    resumed++;
+    return { upload_id: cp.uploadId, state: "committed", offset: f.size, size: f.size,
+      sha256: cp.sha256, chunk_bytes: 32768, path: "/tmp/.pairfob/attachments/x/attachment.bin" };
+  };
+  await pump();
+  expect(resumed).toBe(0);
+  resumeUpload(scope, id); await settleTransferQueue();
+  expect(resumed).toBe(1); expect(uploads).toEqual([]); expect(switches).toBe(0);
+  expect(row(id)).toMatchObject({ status: "committed", transferTransport: "relay" });
 });
 
 test("checkpoint persistence has its own phase and cannot send Begin before saving settles", async () => {
@@ -110,9 +128,9 @@ test("checkpoint persistence has its own phase and cannot send Begin before savi
   const [id] = adoptIncoming(key, scope, [file("a.bin")]);
   await act(async () => { startUpload(scope, id); await entered.promise; });
   expect(row(id).transferPhase).toBe("persisting"); expect(begins).toBe(0);
-  await act(async () => { setSessionTransport("relay"); gate.resolve(); await settleTransferQueue(); });
+  await act(async () => { setTransportSwitching(true); gate.resolve(); await settleTransferQueue(); });
   expect(begins).toBe(0); expect(runtimeCheckpoint(key, id)).toBeNull();
-  expect(row(id).transferPhase).toBe("waiting-p2p");
+  expect(row(id).transferPhase).toBe("waiting-connection");
   expect(row(id).stageTimings?.persistence).toBeGreaterThanOrEqual(0);
 });
 

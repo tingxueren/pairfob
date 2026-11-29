@@ -90,16 +90,16 @@ export async function transferPort(): Promise<AttachmentTransferPort> {
 // attachments-edit back-importing any orchestration module (no cycle).
 setAttachmentEditPortLoader(transferPort);
 
-/** A user must explicitly restart queued work after direct connectivity returns. */
-export class AttachmentP2PUnavailable extends Error {}
+/** Unsent queue work waits for a verified connection on either route. */
+export class AttachmentConnectionUnavailable extends Error {}
 
-export function attachmentP2PReady(): boolean {
+export function attachmentConnectionReady(): boolean {
   const connection = connectionStore.get();
   const session = liveSession();
-  return connection.sessionTransport === "p2p" && !connection.transportSwitching
+  return (connection.sessionTransport === "p2p" || connection.sessionTransport === "relay") && !connection.transportSwitching
     && !!session?.isConnected() && !session.isChecking?.();
 }
 
-export function requireAttachmentP2P(): void {
-  if (!attachmentP2PReady()) throw new AttachmentP2PUnavailable("P2P connection required");
+export function requireAttachmentConnection(): void {
+  if (!attachmentConnectionReady()) throw new AttachmentConnectionUnavailable("Connection required");
 }

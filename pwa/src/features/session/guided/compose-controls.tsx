@@ -383,13 +383,13 @@ export function SendButton({ kind, percent, className, onSend, submitsForm = fal
 export function SendIssuePopover({ attachments }: { attachments: SendAttachmentsState }) {
   const gate = useSendGate();
   if (!gate.issue) return null;
-  const p2p = attachments.waitingP2P;
+  const waiting = attachments.waitingConnection;
   return <div className="send-issue" role="alertdialog" aria-labelledby="send-issue-title">
-    <b id="send-issue-title">{p2p ? t("compose2.issueP2P") : t("compose2.issueBlocked", { n: attachments.blocked })}</b>
+    <b id="send-issue-title">{waiting ? t("compose2.issueConnection") : t("compose2.issueBlocked", { n: attachments.blocked })}</b>
     {attachments.blockedNames.length > 0 && <small className="send-issue-names">{attachments.blockedNames.join("、")}</small>}
     <div className="send-issue-actions">
       <Button className="send-issue-primary" onClick={retrySendIssue}>
-        {p2p ? t("compose2.issueConnect") : t("compose2.issueRetry")}
+        {waiting ? t("compose2.issueConnect") : t("compose2.issueRetry")}
       </Button>
       <Button className="send-issue-skip" onClick={() => void sendWithoutBlocked()}>{t("compose2.issueSkip")}</Button>
       <Button className="send-issue-close" aria-label={t("compose2.issueDismiss")} onClick={dismissSendIssue}>×</Button>

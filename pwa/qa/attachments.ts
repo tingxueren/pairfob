@@ -12,6 +12,7 @@ import type {
   AttachmentCheckpoint, AttachmentTransferPort, UploadStateLike,
 } from "../src/features/session/attachments/attach-model";
 import { PANE, ROOT } from "./data";
+import { record } from "./environment";
 
 /**
  * Attachment tray fixture.
@@ -49,6 +50,7 @@ let uploads = 0;
 const fixturePort: AttachmentTransferPort = {
   limits: { maxFileBytes: 20 * 1024 * 1024, maxBatchBytes: 40 * 1024 * 1024, maxFiles: 5 },
   async upload(_session, paneId, file, options) {
+    record("mutation", "attachmentUpload", [paneId, file.name, file.size, file.type]);
     const checkpoint: AttachmentCheckpoint = {
       uploadId: `qa-upload-${++uploads}`, paneId, name: file.name, size: file.size, sha256: SHA,
       mime: file.type || "application/octet-stream",
@@ -65,6 +67,7 @@ const fixturePort: AttachmentTransferPort = {
     return committed(checkpoint);
   },
   async resume(_session, checkpoint, _file, options) {
+    record("mutation", "attachmentResume", [checkpoint.name]);
     await delay(STEP_MS, options?.signal);
     options?.onProgress?.(checkpoint.size, checkpoint.size);
     return committed(checkpoint);
@@ -112,8 +115,8 @@ const KiB = 1024;
 
 /**
  * Seed the guided pane's tray. `p2p` scenes show every state the reader can
- * meet with a direct connection up; the relay scene shows fresh picks waiting
- * for one. Returns the draft text (it holds the in-body path).
+ * meet with a direct connection up; the relay scene shows fresh picks that
+ * upload over the relay. Returns the draft text (it holds the in-body path).
  */
 export function seedAttachmentTray(variant: "p2p" | "relay"): string {
   const scope = { daemonId: currentDaemonId(), paneId: PANE };

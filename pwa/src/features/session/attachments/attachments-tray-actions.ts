@@ -1,6 +1,6 @@
 /**
  * Tray actions (session page v2): picking and pasting straight into the tray,
- * automatic upload once a direct connection is up, quick removal with undo,
+ * automatic upload once a verified connection is up, quick removal with undo,
  * quality changes and "continue" for paused or failed rows.
  *
  * Everything here goes through the existing controller entry points
@@ -11,8 +11,8 @@
  */
 import { attachT } from "./attach-copy";
 import type { AttachmentItem, AttachmentScope } from "./attach-model";
-import { attachmentP2PReady, attachmentsAllowed, currentAttachmentScope, scopeMatches } from "./attachments-context";
-import { connectAttachmentP2P, subscribeAttachmentP2P } from "./attachments-connection";
+import { attachmentConnectionReady, attachmentsAllowed, currentAttachmentScope, scopeMatches } from "./attachments-context";
+import { connectAttachment, subscribeAttachmentConnection } from "./attachments-connection";
 import {
   addPickedFiles,
   cancelUpload,
@@ -232,11 +232,11 @@ export function discardAttachments(scope: AttachmentScope, localIds: readonly st
 // --- Auto start --------------------------------------------------------------------
 
 /**
- * Start every fresh queued row of `scope` when a direct connection is up.
+ * Start every fresh queued row of `scope` when a verified connection is up.
  * Restored rows wait for the reader ("全部继续"); hidden rows never start.
  */
 export function autoStartUploads(scope: AttachmentScope): void {
-  if (!attachmentP2PReady() || !scopeMatches(scope) || !attachmentsAllowed()) return;
+  if (!attachmentConnectionReady() || !scopeMatches(scope) || !attachmentsAllowed()) return;
   const key = attachmentScopeKey(scope);
   for (const item of queueSnapshot(key)?.items ?? []) {
     if (item.status !== "queued" || item.scheduled || item.cancelIntent || item.restored) continue;
@@ -268,7 +268,7 @@ function autoStartCurrent(): void {
 
 /**
  * Keep uploads moving while a tray is mounted: new picks, rows put back in
- * the queue by a quality change, and rows that waited for P2P all start on
+ * the queue by a quality change, and rows that waited for the connection all start on
  * the next connection or queue change. Reference counted per mounted tray.
  */
 export function watchAutoStart(): () => void {
@@ -276,8 +276,8 @@ export function watchAutoStart(): () => void {
   if (!unwatch) {
     const stops = [
       attachmentsStore.subscribe(autoStartCurrent),
-      // Transport, session and capability changes alike can make P2P ready.
-      subscribeAttachmentP2P(autoStartCurrent),
+      // Transport, session and capability changes alike can make the connection ready.
+      subscribeAttachmentConnection(autoStartCurrent),
     ];
     unwatch = () => stops.forEach((stop) => stop());
   }
@@ -321,8 +321,8 @@ export async function continueAttachment(scope: AttachmentScope, localId: string
   const row = findRow(key, localId);
   if (!row) return;
   if (row.restored) clearRestored(key, localId);
-  if (!attachmentP2PReady() && !(await connectAttachmentP2P(scope))) {
-    setQueueNotice(key, attachT("attach.p2pFailed"));
+  if (!attachmentConnectionReady() && !(await connectAttachment(scope))) {
+    setQueueNotice(key, attachT("attach.connectionFailed"));
     return;
   }
   const current = findRow(key, localId);
@@ -347,23 +347,23 @@ export async function continueAttachment(scope: AttachmentScope, localId: string
   startUpload(scope, localId);
 }
 
-/** Every row that needs the reader: failed, paused, restored or waiting for P2P. */
-export function blockedRowIds(key: string, p2pReady: boolean): string[] {
+/** Every row that needs the reader: failed, paused, restored or waiting for the connection. */
+export function blockedRowIds(key: string, connectionReady: boolean): string[] {
   return visibleItems(key).filter((item) => {
     if (item.status === "error" || item.status === "cancelled") return true;
     if (item.status !== "queued" || item.scheduled) return false;
-    return item.restored || !p2pReady;
+    return item.restored || !connectionReady;
   }).map((item) => item.localId);
 }
 
 /** "全部继续" / "重试": continue every blocked row in tray order. */
 export async function continueBlocked(scope: AttachmentScope): Promise<void> {
   const key = attachmentScopeKey(scope);
-  const ids = blockedRowIds(key, attachmentP2PReady());
+  const ids = blockedRowIds(key, attachmentConnectionReady());
   if (!ids.length) return;
   for (const localId of ids) if (findRow(key, localId)?.restored) clearRestored(key, localId);
-  if (!attachmentP2PReady() && !(await connectAttachmentP2P(scope))) {
-    setQueueNotice(key, attachT("attach.p2pFailed"));
+  if (!attachmentConnectionReady() && !(await connectAttachment(scope))) {
+    setQueueNotice(key, attachT("attach.connectionFailed"));
     return;
   }
   for (const localId of ids) await continueAttachment(scope, localId);

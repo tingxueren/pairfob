@@ -11,7 +11,7 @@ import { ATTEMPT_FIELDS_CLEARED, findItem, ownsGeneration, isActiveStatus, forma
  *
  * Hard rules enforced here:
  * - require a live authorized pane and upload capability; preparation and
- *   new sends also require P2P, otherwise retain the row for manual restart;
+ *   new sends also require a verified connection, otherwise retain the row for manual restart;
  * - uploads run through the pure one-network / one-ahead scheduler: a row is
  *   claimed synchronously (per-item generation + AbortController) and stays
  *   visibly queued+scheduled until ITS preparation starts;
@@ -35,8 +35,8 @@ import { preserveReason } from "../../../lib/attachment-image-policy";
 import { attachT } from "./attach-copy";
 import {
   ownerStillValid,
-  requireAttachmentP2P,
-  AttachmentP2PUnavailable,
+  requireAttachmentConnection,
+  AttachmentConnectionUnavailable,
   scopeMatches,
   transferPort,
   uploadFileEnabled,
@@ -169,7 +169,7 @@ function enqueueUploadJob(
 
     prepare: async () => {
       if (!ownsGeneration(key, localId, generation) || abort.signal.aborted) return null;
-      requireAttachmentP2P();
+      requireAttachmentConnection();
       const before = findItem(key, localId);
       if (!before) return null;
       // Resume trivially prepares the EXACT checkpoint file: status is read
@@ -211,7 +211,7 @@ function enqueueUploadJob(
       const file = preparedFile;
       if (!file) return; // prepare refused (stale/demoted); it already settled the row
       if (!ownsGeneration(key, localId, generation) || abort.signal.aborted) return;
-      requireAttachmentP2P();
+      requireAttachmentConnection();
       const port = await transferPort();
       // Revalidate after the lazy-import boundary.
       if (!ownsGeneration(key, localId, generation) || abort.signal.aborted) return;
@@ -219,7 +219,7 @@ function enqueueUploadJob(
         demoteOnInactiveGate(key, localId);
         return;
       }
-      requireAttachmentP2P();
+      requireAttachmentConnection();
       const uploadFile = kind === "resume" ? runtimeFile(key, localId) : file;
       if (!uploadFile) return;
 
@@ -290,7 +290,7 @@ function enqueueUploadJob(
             abort.abort();
             return;
           }
-          requireAttachmentP2P();
+          requireAttachmentConnection();
           setRuntimeCheckpoint(key, localId, checkpoint);
           // Hash clock stops HERE, before the persistence await — the IndexedDB
           // wait is never counted as hashing or network time.
@@ -316,7 +316,7 @@ function enqueueUploadJob(
               || runtimeFile(key, localId) !== uploadFile) {
             abort.abort();
           }
-          if (!abort.signal.aborted) requireAttachmentP2P();
+          if (!abort.signal.aborted) requireAttachmentConnection();
         },
       };
       const state = kind === "upload"
@@ -349,14 +349,14 @@ function enqueueUploadJob(
       if (!ownsGeneration(key, localId, generation)) return; // cancel settles it
       const current = findItem(key, localId);
       if (!current) return;
-      if (error instanceof AttachmentP2PUnavailable) {
+      if (error instanceof AttachmentConnectionUnavailable) {
         // This local gate runs before Begin, never after sending a mutation.
         if (kind === "upload") clearRuntimeCheckpoint(key, localId);
         patchItem(key, localId, {
           ...ATTEMPT_FIELDS_CLEARED,
           status: runtimeCheckpoint(key, localId) ? "error" : "queued",
           recoverable: !!runtimeCheckpoint(key, localId), errorText: "",
-          transferPhase: "waiting-p2p",
+          transferPhase: "waiting-connection",
         });
         scheduleAttachmentPersist(scope, localId);
         return;

@@ -181,7 +181,7 @@ Tap the attach button left of the compose field (**Add attachments**) and use th
 ### Upload and pass a file to the Agent
 
 1. Picked files appear in the attachment row above the compose field. Images can be edited first, and each can switch between **Smart compress** and **Original**.
-2. On a **P2P direct connection** uploads start by themselves. Without one, the row says **Uploads need a direct connection**; tap **Connect**.
+2. Uploads start by themselves on either **P2P direct or Relay**. While disconnected, the row says **Waiting for the connection to upload**; tap **Connect** to try reconnecting.
 3. Write your instructions and tap **Send**. Uploaded paths are attached after the text, in the row's order. While something is still uploading the button shows **Uploading N%** and sends when it finishes; tap it to stop waiting. If an attachment cannot finish, you can **Retry**, **Connect**, or **Send without them**.
 4. To place a path at a specific spot in your text, choose **Put in message** for that attachment.
 
@@ -204,7 +204,7 @@ Eligible JPEG photos can be selected at up to 40 MiB per source file, but the co
 
 ### Smart image compression
 
-Images default to **Smart compress**. Processing starts when P2P is ready and the upload begins, not immediately when you select an image:
+Images default to **Smart compress**. Processing starts when the connection is ready and the upload begins, not immediately when you select an image:
 
 - Ordinary JPG/JPEG photos larger than 256 KiB are compression candidates, with an output long edge of at most 2048 pixels. PNGs produced by editing a JPEG photo may also use this path.
 - Ordinary PNG, WebP, AVIF, HEIC/HEIF, GIF and SVG files stay original. Files recognized as screenshots by their names also skip automatic compression.
@@ -215,9 +215,9 @@ Images default to **Smart compress**. Processing starts when P2P is ready and th
 
 ### Interruptions, status checks and resuming
 
-**File uploads use P2P only.** Relay can show the session, but cannot start, continue or check uploads. Unsent queue work stops when P2P is unavailable; prepared image results can be reused. Once the direct connection is back, files that had not started yet upload by themselves; tap **Continue upload** on a **Paused** file or **Try again** on a failed one, and **Continue all** for files left unfinished from last time.
+**Image and file uploads support both P2P and Relay.** Uploads use the current route without changing your network preference. Both routes are end-to-end encrypted; the relay forwards ciphertext. Unsent queue work stops during disconnection or a route switch; prepared image results can be reused. Once connected again, files that had not started yet upload by themselves; tap **Continue upload** on a **Paused** file or **Try again** on a failed one, and **Continue all** for files left unfinished from last time. Operations already sent with an uncertain result are never replayed automatically.
 
-When a result is uncertain (for example a cancellation the computer never confirmed), the file offers **Check status** instead. It connects directly first if needed, then only reads how much the computer has received; it never resumes by itself. After a page reload, the browser attempts to restore unfinished attachments saved locally. Recovery is not guaranteed if browser storage is unavailable or its records have been cleared; follow the on-screen instructions.
+When a result is uncertain (for example a cancellation the computer never confirmed), the file offers **Check status** instead. Once connected, it only reads how much the computer has received; it never resumes by itself. After a page reload, the browser attempts to restore unfinished attachments saved locally. Recovery is not guaranteed if browser storage is unavailable or its records have been cleared; follow the on-screen instructions.
 
 Open an attachment's **Preview** and tap **Info** for its size, saved path and how long each stage took (**Compression**, **Hashing**, **Local save**, **Sending** and so on). **Local save** is the browser storing its recovery record; it comes before that file's network sending stage.
 

@@ -25,17 +25,17 @@ import { Button } from "../../../shared/ui/primitives/button";
 import { Fold } from "../../../shared/ui/primitives/fold";
 import { haptic } from "../../../lib/dom";
 import { computersStore } from "../../computers/catalog-store";
-import { connectionStore, p2pEnabled } from "../../connection/connection-store";
+import { connectionStore } from "../../connection/connection-store";
 import { sessionStore } from "../session-store";
 import { composeDraft, composeStore } from "../compose-store";
 import { attachT } from "./attach-copy";
 import { etaParts, formatBytes, speedParts, type AttachmentItem, type AttachmentScope } from "./attach-model";
 import { LOCAL_INTAKE_LIMITS } from "./attachments-admission";
 import {
-  connectAttachmentP2P,
+  connectAttachment,
   connectAttempt,
   subscribeConnectAttempt,
-  useAttachmentP2PReady,
+  useAttachmentConnectionReady,
 } from "./attachments-connection";
 import { currentAttachmentScope } from "./attachments-context";
 import { hasUploadHandle } from "./attachments-controller";
@@ -225,7 +225,7 @@ function TrayBody({ scope, compact, instant }: { scope: AttachmentScope; compact
   const notice = useSyncExternalStore(attachmentsStore.subscribe, () => publishedQueue(storeKey)?.notice ?? "");
   const undoRevision = useSyncExternalStore(subscribeTrayState, trayStateRevision);
   const draft = useSyncExternalStore(composeStore.subscribe, composeDraft);
-  const p2pReady = useAttachmentP2PReady();
+  const connectionReady = useAttachmentConnectionReady();
   // Beside the list the count and the note leave the strip, so a narrow column
   // cannot run them off its edge; a phone scrolls them along with the thumbnails.
   const beside = useDeskLayout();
@@ -237,7 +237,7 @@ function TrayBody({ scope, compact, instant }: { scope: AttachmentScope; compact
   const eatClick = useRef(false);
   const strip = useRef<HTMLDivElement>(null);
   const [anchorX, setAnchorX] = useState(0);
-  const ctx: TrayContext = { p2pReady, draft };
+  const ctx: TrayContext = { connectionReady, draft };
   const undo = useMemo(() => pendingUndo(), [undoRevision]);
   const undoHere = undo && undo.key === storeKey ? undo : null;
   const note = trayNote(notice);
@@ -322,7 +322,7 @@ function TrayBody({ scope, compact, instant }: { scope: AttachmentScope; compact
     haptic(2);
     setSelected(null);
     switch (action) {
-      case "connect": void connectAttachmentP2P(scope); return;
+      case "connect": void connectAttachment(scope); return;
       case "resume":
       case "retry":
       case "check": void continueAttachment(scope, item.localId); return;
@@ -396,12 +396,12 @@ function TrayBody({ scope, compact, instant }: { scope: AttachmentScope; compact
     setDrag({ ...live });
   }
 
-  const lead = waiting && !p2pReady
-    ? <div className="attach-lead" role="group" aria-label={attachT("tray.needP2P")}>
-      <small>{attachT(!p2pEnabled() ? "tray.p2pOff" : connecting ? "tray.connecting"
-        : attempt === "failed" ? "tray.connectFailed" : "tray.needP2P")}</small>
-      <Button className="attach-lead-btn" disabled={connecting || !p2pEnabled()}
-        onClick={() => { haptic(2); void connectAttachmentP2P(scope); }}>{attachT("tray.connect")}</Button>
+  const lead = waiting && !connectionReady
+    ? <div className="attach-lead" role="group" aria-label={attachT("tray.needConnection")}>
+      <small>{attachT(connecting ? "tray.connecting"
+        : attempt === "failed" ? "tray.connectFailed" : "tray.needConnection")}</small>
+      <Button className="attach-lead-btn" disabled={connecting}
+        onClick={() => { haptic(2); void connectAttachment(scope); }}>{attachT("tray.connect")}</Button>
     </div>
     : restored.length
       ? <div className="attach-lead" role="group" aria-label={attachT("tray.restored", { n: restored.length })}>

@@ -96,7 +96,8 @@ beforeEach(async () => {
   switches = 0; uploads = []; cancels = 0; hold = null;
   switchAction = async () => { setSessionTransport("p2p"); };
   session = { isConnected: () => true, isChecking: () => false,
-    switchTransport: async () => { switches++; await switchAction(); } } as unknown as LiveSession;
+    reconnectNow: () => { switches++; }, ping: async () => { await switchAction(); },
+    switchTransport: async () => { throw Error("attachments must preserve the route preference"); } } as unknown as LiveSession;
   attachLiveSession(session);
   applyCapabilities({ ...NO_OPERATION_CAPABILITIES, upload_file: true }, []);
   resetComposeDrafts();
@@ -197,28 +198,26 @@ describe("attachment tray", () => {
     expect(acceptPastedFiles([])).toBe(false);
   });
 
-  test("on Relay rows wait, the tray leads with Connect, and connecting starts them", async () => {
+  test("Relay uploads automatically even when P2P is unavailable", async () => {
     setSessionTransport("relay");
+    applyOriginConfig({ protocol: 2, p2p: false }); setNetworkMode("relay");
     renderReact(<AttachmentTray />);
     await act(async () => { adoptIncoming(key, scope, [file("a.txt")]); });
-    expect(chip("a.txt").classList.contains("is-waiting")).toBe(true);
-    expect(sendAttachmentsState()).toMatchObject({ blocked: 1, waitingP2P: true, readyPaths: [] });
-    const connect = buttonByText("Connect")!;
-    expect(tray()!.textContent).toContain("Uploads need a direct connection");
-    act(() => { connect.click(); connect.click(); });
     await settle();
-    expect(switches).toBe(1);
+    expect(buttonByText("Connect")).toBeUndefined();
+    expect(switches).toBe(0);
     expect(uploads).toEqual(["a.txt"]);
     expect(sendAttachmentsState().readyPaths).toEqual([pathOf("a.txt")]);
   });
 
   test("a failed connection keeps the file and says so", async () => {
     setSessionTransport("relay");
+    session.isChecking = () => true;
     switchAction = async () => { throw Error("no"); };
     renderReact(<AttachmentTray />);
     await act(async () => { adoptIncoming(key, scope, [file("a.txt")]); });
     await act(async () => { buttonByText("Connect")!.click(); await pump(); });
-    expect(tray()!.textContent).toContain("Direct connection failed");
+    expect(tray()!.textContent).toContain("Could not reconnect");
     expect(queueSnapshot(key)!.items).toHaveLength(1);
     expect(uploads).toEqual([]);
   });

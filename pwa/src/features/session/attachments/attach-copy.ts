@@ -5,7 +5,7 @@
 import { lang } from "../../../lib/i18n";
 
 const en = {
-  "attach.p2pFailed": "P2P did not connect. Your files are kept; try connecting again.",
+  "attach.connectionFailed": "Could not reconnect. Your files are kept; try again.",
   "attach.stage.persistence": "Local save",
 
   "attach.stage.compression": "Compression",
@@ -55,11 +55,10 @@ const en = {
   "err.upload": "Upload failed: {message}",
   "tray.label": "Attachments",
   "tray.pick": "Add attachments",
-  "tray.needP2P": "Uploads need a direct connection",
+  "tray.needConnection": "Waiting for the connection to upload",
   "tray.connect": "Connect",
   "tray.connecting": "Connecting…",
-  "tray.connectFailed": "Direct connection failed",
-  "tray.p2pOff": "Direct connection is off for this computer",
+  "tray.connectFailed": "Could not reconnect",
   "tray.restored": "{n} files from last time did not finish",
   "tray.resumeAll": "Continue all",
   "tray.clear": "Clear",
@@ -76,7 +75,7 @@ const en = {
   "tray.state.uploading": "uploading {percent}%",
   "tray.state.ready": "ready",
   "tray.state.readyInBody": "ready, in the message",
-  "tray.state.waiting": "waiting for a direct connection",
+  "tray.state.waiting": "waiting for the connection",
   "tray.state.paused": "paused",
   "tray.state.restored": "not finished last time",
   "tray.state.failed": "upload failed",
@@ -126,7 +125,7 @@ const en = {
 export type AttachCopyKey = keyof typeof en;
 
 const zh: Record<AttachCopyKey, string> = {
-  "attach.p2pFailed": "P2P 连接未成功，文件已保留，可重新连接。",
+  "attach.connectionFailed": "连接未恢复，文件已保留，可重新连接。",
   "attach.stage.persistence": "本机保存",
 
   "attach.stage.compression": "压缩",
@@ -176,11 +175,10 @@ const zh: Record<AttachCopyKey, string> = {
   "err.upload": "上传失败：{message}",
   "tray.label": "附件",
   "tray.pick": "添加附件",
-  "tray.needP2P": "需要直连才能上传",
+  "tray.needConnection": "等待连接恢复后上传",
   "tray.connect": "连接",
   "tray.connecting": "正在连接…",
-  "tray.connectFailed": "直连没有成功",
-  "tray.p2pOff": "这台电脑没有开启直连",
+  "tray.connectFailed": "连接没有恢复",
   "tray.restored": "上次 {n} 个文件没传完",
   "tray.resumeAll": "全部继续",
   "tray.clear": "清除",
@@ -197,7 +195,7 @@ const zh: Record<AttachCopyKey, string> = {
   "tray.state.uploading": "上传中 {percent}%",
   "tray.state.ready": "就绪",
   "tray.state.readyInBody": "就绪，已放进正文",
-  "tray.state.waiting": "等待直连",
+  "tray.state.waiting": "等待连接恢复",
   "tray.state.paused": "已暂停",
   "tray.state.restored": "上次没传完",
   "tray.state.failed": "上传失败",
@@ -205,7 +203,7 @@ const zh: Record<AttachCopyKey, string> = {
   "tray.badge.paused": "暂停",
   "tray.badge.restored": "恢复",
   "tray.badge.inBody": "文",
-  "tray.act.connect": "连接直连",
+  "tray.act.connect": "重新连接",
   "tray.act.resume": "继续上传",
   "tray.act.retry": "重试",
   "tray.act.check": "检查状态",

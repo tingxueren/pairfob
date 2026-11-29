@@ -1,26 +1,23 @@
 /**
- * Direct-connection step for attachments. Uploads need P2P; the tray's
- * "连接" and the send prompt's "连接" both go through `connectAttachmentP2P`,
- * which reuses Settings' network switch (preference persistence, switch
- * arbitration, diagnostics). Connecting never starts uploads by itself: the
- * tray's auto-start reacts to the connection once it is up.
+ * Connection recovery for attachments on either relay or P2P. Explicit
+ * recovery probes the existing session without changing the network preference.
+ * The tray reacts to readiness; paused uploads still need an explicit resume.
  */
 import { useSyncExternalStore } from "react";
 import { connectionStore } from "../../connection/connection-store";
 import { computersStore, liveSession } from "../../computers/catalog-store";
 import { capabilitiesStore } from "../../operations/capabilities-store";
-import { selectNetworkMode } from "../../settings/network-preference";
-import { attachmentP2PReady, scopeMatches } from "./attachments-context";
+import { attachmentConnectionReady, scopeMatches } from "./attachments-context";
 import type { AttachmentScope } from "./attach-model";
 
-export function subscribeAttachmentP2P(listener: () => void): () => void {
+export function subscribeAttachmentConnection(listener: () => void): () => void {
   const subscriptions = [connectionStore.subscribe(listener), computersStore.subscribe(listener),
     capabilitiesStore.subscribe(listener), liveSession()?.onEvent?.(listener)];
   return () => subscriptions.forEach(unsubscribe => unsubscribe?.());
 }
 
-export function useAttachmentP2PReady(): boolean {
-  return useSyncExternalStore(subscribeAttachmentP2P, attachmentP2PReady);
+export function useAttachmentConnectionReady(): boolean {
+  return useSyncExternalStore(subscribeAttachmentConnection, attachmentConnectionReady);
 }
 
 /** Outcome of the last explicit attempt; "idle" until the reader asks. */
@@ -46,22 +43,24 @@ export function subscribeConnectAttempt(listener: () => void): () => void {
 }
 
 /**
- * Ask for a direct connection on behalf of `scope`. Concurrent taps share one
- * attempt. Resolves true when P2P is ready for the same live pane afterwards.
+ * Ask for a verified connection on behalf of `scope`. Concurrent taps share
+ * one attempt. The read-only ping waits for connection recovery.
  */
-export function connectAttachmentP2P(scope: AttachmentScope): Promise<boolean> {
-  if (attachmentP2PReady()) return Promise.resolve(true);
+export function connectAttachment(scope: AttachmentScope): Promise<boolean> {
+  if (attachmentConnectionReady()) return Promise.resolve(true);
   if (pending) return pending;
   if (!scopeMatches(scope) || connectionStore.get().transportSwitching) return Promise.resolve(false);
   const session = liveSession();
+  if (!session) return Promise.resolve(false);
   setAttempt("connecting");
   pending = (async () => {
     try {
-      await selectNetworkMode("p2p");
+      session.reconnectNow("probe");
+      await session.ping(Date.now());
     } catch {
-      // Settings reports a switch error itself; the tray keeps a local line.
+      // Keep the files and report recovery failure in the tray.
     }
-    const ok = attachmentP2PReady() && liveSession() === session && scopeMatches(scope);
+    const ok = attachmentConnectionReady() && liveSession() === session && scopeMatches(scope);
     setAttempt(ok ? "idle" : "failed");
     return ok;
   })().finally(() => { pending = null; });

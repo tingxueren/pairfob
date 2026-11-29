@@ -4,7 +4,7 @@ const { selectPane } = await import("../session-store");
 const { attachmentMessage, cancelSendWait, dismissSendIssue, requestSend, resetSendGate, sendGateSnapshot } = await import("./send-gate");
 
 const state = (patch: Partial<SendAttachmentsState>): SendAttachmentsState => ({
-  readyPaths: [], pending: 0, pendingPercent: 100, blocked: 0, blockedNames: [], waitingP2P: false, total: 0, ...patch,
+  readyPaths: [], pending: 0, pendingPercent: 100, blocked: 0, blockedNames: [], waitingConnection: false, total: 0, ...patch,
 });
 
 afterEach(() => {
