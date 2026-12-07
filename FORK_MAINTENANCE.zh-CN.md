@@ -39,7 +39,9 @@ git var GIT_COMMITTER_IDENT
 ## 维护入口
 
 - 开发、编译和测试在 dorm-dev 的 `~/Work/Git/pairfob` 进行；本机源码以同步为主。
+- 维护交接与四机状态：[docs/maintenance-handoff.zh-CN.md](docs/maintenance-handoff.zh-CN.md)。
 - Core 适配及验证记录：[docs/core-parity.zh-CN.md](docs/core-parity.zh-CN.md)。
+- Codex 输入冻屏根因与修复记录：[docs/codex-typing-freeze-rca.zh-CN.md](docs/codex-typing-freeze-rca.zh-CN.md)。
 - 自有网页部署：[.cloudflare/pairfob-fork/README.zh-CN.md](.cloudflare/pairfob-fork/README.zh-CN.md)。
 - 替换本机、mini 的 Pairfob 二进制前，先告知用户，由用户处理云壳审核。
 
