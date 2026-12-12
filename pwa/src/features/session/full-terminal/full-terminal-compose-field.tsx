@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { subscribeFullTerminalView, terminalInputBlock } from "./full-terminal-view";
 import { useComposeDraft, useComposeFocused, usePaneId } from "../hooks";
 import { t } from "../../../lib/i18n";
 import { OPERATION_INPUT_LIMITS } from "../../../lib/operations";
@@ -35,6 +36,7 @@ export function FullTerminalCompose({ send, sendKey, modeSwitch }: FullTerminalC
   const draft = useComposeDraft();
   const focused = useComposeFocused();
   const paneId = usePaneId();
+  const terminalBlock = useSyncExternalStore(subscribeFullTerminalView, terminalInputBlock, terminalInputBlock);
   // Return's meaning is a preference the hint line states.
   usePreferenceField((prefs) => prefs.composeEnterSends);
   // Return adds a line only where there is no Shift+Enter: the keyboard decides, not the width.
@@ -93,6 +95,7 @@ export function FullTerminalCompose({ send, sendKey, modeSwitch }: FullTerminalC
       <SendIssuePopover attachments={sendState.attachments} />
       <SendButton
         kind={sendState.kind}
+        terminalBlock={terminalBlock}
         percent={sendState.attachments.pendingPercent}
         className="full-terminal-compose-send"
         submitsForm

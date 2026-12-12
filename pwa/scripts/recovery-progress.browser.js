@@ -69,5 +69,46 @@
       results.push(source);
     }
   }
-  return { runs: results.length, sources: [...new Set(results)] };
+  await page.evaluate(() => window.qa.setScene("terminal-frame"));
+  const field = page.locator(".full-terminal-compose-input:visible").first();
+  const send = page.locator(".full-terminal-compose-send:visible").first();
+  if (touch) await field.tap();
+  else await field.click();
+  await field.fill("等待终端");
+  const id = await page.evaluate(async () => {
+    const { RecoveryDiagnostics } = await import("/src/lib/protocol/recovery-diagnostics.ts");
+    const { liveSession } = await import("/src/features/computers/catalog-store.ts");
+    const { publishFullTerminalView, getFullTerminalView } = await import("/src/features/session/full-terminal/full-terminal-view.ts");
+    const original = getFullTerminalView();
+    const recovery = new RecoveryDiagnostics();
+    liveSession().connectionRecovery = recovery.context;
+    window.qa.clearCalls();
+    recovery.start();
+    window.qa.setConnectionPhase("verifying");
+    window.qa.emit({ type: "checking" });
+    publishFullTerminalView({ ...original, stage: "opening", busy: true });
+    window.finishRecovery = () => {
+      window.qa.setConnectionPhase("connected");
+      recovery.ready();
+      window.qa.emit({ type: "connected" });
+    };
+    window.bridgeReady = () => publishFullTerminalView(original);
+    return recovery.context()().recovery_id;
+  });
+  await settle();
+  await page.evaluate(() => window.finishRecovery());
+  await settle();
+  const readySamples = () => page.evaluate(async id => {
+    const { connectionDiagnostics } = await import("/src/lib/protocol/connection-diagnostics.ts");
+    return connectionDiagnostics().filter(x => x.recovery_id === id && x.event === "recovery_send_ready").length;
+  }, id);
+  assert(await field.isEditable() && await send.isDisabled(), "bridge is still opening");
+  assert(await readySamples() === 0, "recorded send before the bridge opened");
+  await field.evaluate(f => f.form.requestSubmit());
+  await page.evaluate(() => window.bridgeReady());
+  await settle();
+  assert(await send.isEnabled() && await readySamples() === 1, "missed the usable terminal");
+  assert(await field.inputValue() === "等待终端", "lost the terminal draft");
+  assert(await page.evaluate(() => !window.qa.calls.some(c => c.kind === "mutation")), "reconnect sent terminal input");
+  return { runs: results.length, sources: [...new Set(results)], bridgeReady: true };
 })

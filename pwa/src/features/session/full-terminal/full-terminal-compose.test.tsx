@@ -77,9 +77,31 @@ afterEach(async () => {
   appRoot().replaceChildren();
 });
 
-(await import("../../../../test-support/compose-connection")).withConnectedCompose();
+(await import("../../../../test-support/terminal-compose")).withReadyTerminalCompose();
 
 describe("React full-terminal compose", () => {
+  test("a verified connection still waits for a ready terminal and never replays a blocked action", async () => {
+    const { getFullTerminalView, publishFullTerminalView } = await import("./full-terminal-view");
+    const view = getFullTerminalView();
+    const sent: string[] = [];
+    setComposeDraft("等终端就绪");
+    await act(() => { paint(text => { sent.push(text); return true; }); });
+    const field = app.querySelector("textarea")!;
+    const button = app.querySelector<HTMLButtonElement>(".full-terminal-compose-send")!;
+    for (const stage of ["waiting", "opening", "live", "error"] as const) {
+      await act(() => publishFullTerminalView({ ...view, stage, busy: stage === "live" }));
+      expect(button.disabled).toBeTrue();
+      expect(field.disabled).toBeFalse();
+      await act(() => { button.click(); field.form!.requestSubmit(); });
+      expect(field.value).toBe("等终端就绪");
+    }
+    await act(() => publishFullTerminalView(view));
+    expect(sent).toEqual([]);
+    expect(button.disabled).toBeFalse();
+    await act(() => { button.click(); });
+    expect(sent).toEqual(["等终端就绪"]);
+  });
+
   test("expanding the pad and submitting settled text preserve the focused textarea", async () => {
     setKeysExpanded(false);
     setComposeDraft("draft");

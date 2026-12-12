@@ -18,6 +18,7 @@ import { showError } from "../../../app/notices-store";
 import { fitComposeHeight } from "../compose-size";
 import { preventComposeBlurUnlessIME } from "../compose-focus";
 import { composeBlock, subscribeComposeConnection } from "../compose-connection";
+import { subscribeFullTerminalView, terminalInputBlock } from "./full-terminal-view";
 import { returnAddsNewline, withQuickCommand, withSlashCommand } from "../compose-keys";
 import { withKeyboardModifiers } from "../keypad/keypad";
 import { acceptComposePaste, attachmentMessage, markSentAttachments, requestSend, resetSendGate } from "../guided/send-gate";
@@ -151,7 +152,7 @@ function sizeField(field: HTMLTextAreaElement): void {
  * per line) followed by Enter. False when nothing was delivered.
  */
 function deliverMessage(paths: readonly string[], send: (text: string, enter: boolean) => boolean): boolean {
-  if (composeBlock()) return false;
+  if (composeBlock() || terminalInputBlock()) return false;
   const draft = composeDraft();
   const text = attachmentMessage(draft, paths);
   if (fitOperationPrompt(text).truncated) {
@@ -175,6 +176,7 @@ export function sendFullTerminalAttachments(
   sendCompose: FullTerminalControlsOptions["sendCompose"],
   repaint: () => void,
 ): void {
+  if (composeBlock() || terminalInputBlock()) return;
   setFullTerminalInputMode(false, sendCompose, repaint);
   void requestSend((paths) => { deliverMessage(paths, sendCompose); });
 }
@@ -285,7 +287,7 @@ export function bindFullTerminalCompose(
   };
   // Ready attachments ride with the text; running uploads make the send wait.
   const submit = (): void => {
-    if (!alive) return;
+    if (!alive || terminalInputBlock()) return;
     sync();
     void requestSend(submitMessage);
   };
@@ -327,7 +329,7 @@ export function bindFullTerminalCompose(
   const onBeforeInput = (event: InputEvent): void => {
     // The batch field edits a draft, so unlike live input it needs the latch
     // spent here: the character becomes the chord instead of joining the text.
-    if (!options.sendKey || composeLive() || enterPolicy.composing || composeIME() || event.isComposing || composeBlock()) return;
+    if (!options.sendKey || composeLive() || enterPolicy.composing || composeIME() || event.isComposing || composeBlock() || terminalInputBlock()) return;
     if (event.inputType !== "insertText" || !event.data || Array.from(event.data).length !== 1) return;
     const mapped = withKeyboardModifiers(event.data === " " ? "space" : event.data);
     if (!mapped?.length) return;
@@ -367,7 +369,7 @@ export function bindFullTerminalCompose(
   const onKeyDown = (event: KeyboardEvent): void => {
     // Return adds a line on a phone; it never reaches the IME submit policy.
     if (returnAddsNewline(event, options.phoneField?.() === true)) return;
-    if (event.key === "Enter" && composeBlock()) {
+    if (event.key === "Enter" && (composeBlock() || terminalInputBlock())) {
       if (!event.isComposing && !enterPolicy.composing && !event.shiftKey) event.preventDefault();
       return;
     }
@@ -410,15 +412,22 @@ export function bindFullTerminalCompose(
   field.addEventListener("paste", acceptComposePaste);
   form.addEventListener("submit", onSubmit);
   sendButton?.addEventListener("pointerdown", preventComposeBlurUnlessIME);
-  const stopWatching = subscribeComposeConnection(() => {
+  const interruptPending = () => {
     deferredSubmitQueued = false;
     transition({ type: "keyup", enter: true });
+  };
+  const stopWatching = subscribeComposeConnection(interruptPending);
+  const stopBridgeWatch = subscribeFullTerminalView(() => {
+    if (!terminalInputBlock()) return;
+    interruptPending();
+    resetSendGate();
   });
 
   const dispose = (): void => {
     if (!alive) return;
     alive = false;
     stopWatching();
+    stopBridgeWatch();
     deferredSubmitQueued = false;
     if (blurTimer !== null) window.clearTimeout(blurTimer);
     blurTimer = null;
@@ -452,7 +461,7 @@ export function setFullTerminalInputMode(
   }
   const paneId = openPaneId();
   if (paneId) setPaneComposeLive(paneId, live);
-  if (live && composeDraft() && sendCompose(composeDraft(), false)) setComposeDraft("");
+  if (live && !terminalInputBlock() && composeDraft() && sendCompose(composeDraft(), false)) setComposeDraft("");
   setComposeLive(live);
   repaint();
 }

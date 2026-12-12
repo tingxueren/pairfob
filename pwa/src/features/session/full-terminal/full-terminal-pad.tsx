@@ -38,6 +38,7 @@ import { PadPanel, type PadPanelState } from "../keypad/pad-panel";
 import { useShortLandscape } from "../keypad/short-landscape";
 import { useSoftKeyboardOpen } from "../keypad/soft-keyboard";
 import { FullTerminalCompose } from "./full-terminal-compose-field";
+import { subscribeFullTerminalView, terminalInputBlock } from "./full-terminal-view";
 import { bindFullTerminalDeskKeys } from "./full-terminal-desk-keys";
 import { useFullTerminalStopTarget } from "./full-terminal-stop";
 import { AttachButton } from "../attachments/attach-button";
@@ -106,6 +107,7 @@ function FullTerminalLiveRow({ optionsRef, pointer, setLive }: {
   setLive: (live: boolean) => void;
 }) {
   const paneId = usePaneId();
+  const terminalBlock = useSyncExternalStore(subscribeFullTerminalView, terminalInputBlock, terminalInputBlock);
   const keysInPlace = useKeyboardHintsInPlace();
   const sendRef = useRef(optionsRef.current.sendCompose);
   sendRef.current = optionsRef.current.sendCompose;
@@ -144,6 +146,7 @@ function FullTerminalLiveRow({ optionsRef, pointer, setLive }: {
       <SendIssuePopover attachments={sendState.attachments} />
       <SendButton
         kind={sendState.kind}
+        terminalBlock={terminalBlock}
         percent={sendState.attachments.pendingPercent}
         className="full-terminal-compose-send"
         onSend={() => {

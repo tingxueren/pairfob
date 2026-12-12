@@ -42,6 +42,12 @@ export function getFullTerminalView(): FullTerminalViewSnapshot {
   return snapshot;
 }
 
+/** A verified path alone cannot accept input until the bridge open has settled. */
+export function terminalInputBlock(): "connecting" | "offline" | null {
+  if (snapshot.stage === "error") return "offline";
+  return snapshot.stage === "live" && !snapshot.busy ? null : "connecting";
+}
+
 export function subscribeFullTerminalView(listener: () => void): () => void {
   viewListeners.add(listener);
   return () => {

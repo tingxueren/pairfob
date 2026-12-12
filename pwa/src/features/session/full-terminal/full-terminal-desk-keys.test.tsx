@@ -130,7 +130,7 @@ afterEach(async () => {
   happy.happyDOM.setWindowSize(PHONE);
 });
 
-(await import("../../../../test-support/compose-connection")).withConnectedCompose();
+(await import("../../../../test-support/terminal-compose")).withReadyTerminalCompose();
 
 describe("typing at a complete terminal in 组字", () => {
   test("a printable key on the page starts the draft and moves the caret into the field", () => {

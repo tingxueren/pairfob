@@ -9,7 +9,7 @@ import { noteRecoveryStep } from "../../connection/recovery-progress";
 import { canInterruptAgent } from "../../connection/runtime-status";
 import { useAgentCard } from "../hooks";
 import { composeIME, composeStore } from "../compose-store";
-import { composeBlock, subscribeComposeConnection } from "../compose-connection";
+import { composeBlock, subscribeComposeConnection, type ComposeBlock } from "../compose-connection";
 import {
   acceptPastedFiles,
   dropBlockedAttachments,
@@ -306,6 +306,8 @@ export type SendButtonProps = {
   /** Long press stops while the pane works and the button is a send button. */
   longPressStops: boolean;
   disabled?: boolean;
+  /** The terminal bridge may still be opening after its transport is ready. */
+  terminalBlock?: ComposeBlock | null;
   /**
    * Draw an idle send / enter as a round arrow instead of its word. Only the
    * label changes: the kind's aria name, submit, click, long press and eased
@@ -352,9 +354,9 @@ function sendContent(kind: SendKind, percent: number, compact: boolean): { label
  * (`Swap`, which is still when the same kind is drawn again) and the width
  * eases (`useEasedWidth`).
  */
-export function SendButton({ kind: requested, percent, className, onSend, submitsForm = false, stopTarget, longPressStops, disabled = false, compact = false }: SendButtonProps) {
+export function SendButton({ kind: requested, percent, className, onSend, submitsForm = false, stopTarget, longPressStops, disabled = false, terminalBlock = null, compact = false }: SendButtonProps) {
   const composing = useSyncExternalStore(composeStore.subscribe, composeIME, composeIME);
-  const block = useSyncExternalStore(subscribeComposeConnection, composeBlock, composeBlock);
+  const block = useSyncExternalStore(subscribeComposeConnection, composeBlock, composeBlock) ?? terminalBlock;
   // A working agent with an empty pre-composition draft would show Stop
   // exactly where the reader is aiming to send their first character.
   const kind = block ? "busy" : composing ? "send" : requested;
