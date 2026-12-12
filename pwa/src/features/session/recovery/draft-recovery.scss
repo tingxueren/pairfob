@@ -66,8 +66,12 @@
 /* Keep page up/down and jump-to-latest independently tappable. On short
    landscape panes the rail moves to its own row underneath the output. */
 .pane-root:has(.full-terminal-scroll) .draft-return {
-  right: 56px;
-  max-width: min(460px, calc(100% - 66px));
+  right: calc(56px + var(--draft-rail-inset, 0px));
+  max-width: min(460px, calc(100% - 66px - var(--draft-rail-inset, 0px)));
+}
+/* In the split layout the guided buffer sits inside the stage's padding. */
+#app.desk [data-react-guided-pane] .draft-return {
+  --draft-rail-inset: var(--space-4);
 }
 .pane-root:has(.term-jump:not([hidden]), .agent-jump:not([hidden])) .draft-return {
   bottom: calc(100% + 62px);

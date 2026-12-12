@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { resetBoardTestDOM } from "../../../../test-support/dom";
+import { waitFor } from "../../../../test-support/wait";
 import { setScreen } from "../../../app/navigation-store";
 import { identityDigest, readBookmark, RETURN_KEY, RETURN_TTL, writeBookmark } from "../../../lib/pane-bookmark";
 import type { PairResult, LiveSession } from "../../../lib/protocol/client";
@@ -23,7 +24,6 @@ let live: LiveSession;
 let connected = true;
 let herd: string | null = null;
 let digest: string;
-const tick = () => new Promise<void>(resolve => setTimeout(resolve, 8));
 const seed = () => writeBookmark({ daemonId, deviceId, paneId, at: Date.now(), digest });
 
 beforeEach(async () => {
@@ -59,10 +59,9 @@ afterEach(() => {
 test("a new process offers the matching pane only after a fresh snapshot, and never twice", async () => {
   seed();
   unbind = bindPaneReturn();
-  await tick();
   expect(returnOffer()).toBeNull();
   noteFreshCatalog(live);
-  await tick();
+  await waitFor(() => !!returnOffer(), "offer after the identity check");
   const item = returnOffer()!;
   expect(item.owner.agentConfirmed).toBeTrue();
   expect(takeReturnOffer(item)).toBe(paneId);
@@ -75,7 +74,7 @@ test("a bookmarked pane survives page destruction but going back removes the inv
   noteFreshCatalog(live);
   selectPane(paneId);
   setScreen("pane");
-  await tick();
+  await waitFor(() => !!readBookmark(), "bookmark saved");
   expect(readBookmark()?.digest).toBe(digest);
   expect(localStorage.getItem(RETURN_KEY)).not.toContain("confidential title");
   expect(localStorage.getItem(RETURN_KEY)).not.toContain("/private");
@@ -85,13 +84,22 @@ test("a bookmarked pane survives page destruction but going back removes the inv
 });
 
 test("changing screens before the hash finishes cannot resurrect a destination", async () => {
-  unbind = bindPaneReturn();
-  noteFreshCatalog(live);
-  selectPane(paneId);
-  setScreen("pane");
-  setScreen("home");
-  await tick();
-  expect(readBookmark()).toBeNull();
+  const pending = Promise.withResolvers<ArrayBuffer>();
+  const hash = spyOn(crypto.subtle, "digest").mockReturnValueOnce(pending.promise);
+  try {
+    unbind = bindPaneReturn();
+    noteFreshCatalog(live);
+    selectPane(paneId);
+    setScreen("pane");
+    expect(hash).toHaveBeenCalledTimes(1);
+    setScreen("home");
+    pending.resolve(new ArrayBuffer(32));
+    await pending.promise;
+    await Promise.resolve();
+    expect(readBookmark()).toBeNull();
+  } finally {
+    hash.mockRestore();
+  }
 });
 
 for (const change of ["device", "daemon", "runtime", "herd", "terminal", "agent", "workspace", "closed", "missing", "ambiguous", "notification"]) {
@@ -110,7 +118,7 @@ for (const change of ["device", "daemon", "runtime", "herd", "terminal", "agent"
     if (change === "ambiguous") applySnapshot({ session: "main", panes: [row, row] });
     if (change === "notification") captureNotificationTarget({ daemonId, paneId: "p2" });
     noteFreshCatalog(live);
-    await tick();
+    await waitFor(() => !readBookmark() || !!returnOffer(), "decide whether to offer " + change);
     expect(returnOffer()).toBeNull();
     expect(readBookmark()).toBeNull();
   });
@@ -121,7 +129,7 @@ for (const change of ["offline", "stale view", "gone", "new tab", "replaced", "e
     seed();
     unbind = bindPaneReturn();
     noteFreshCatalog(live);
-    await tick();
+    await waitFor(() => !!returnOffer(), "offer before " + change);
     const item = returnOffer()!;
     expect(item).toBeTruthy();
     if (change === "offline") connected = false;
