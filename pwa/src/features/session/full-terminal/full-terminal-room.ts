@@ -4,13 +4,12 @@ import { terminalViewportSize, usedWidth, type HostInner } from "./full-terminal
 /**
  * The room the computer's terminal is sized against.
  *
- * Usually that is the box the renderer shows. Two things take part of that
+ * Usually that is the box the renderer shows. Some controls take part of that
  * box without being a reason to resize the computer's terminal: beside the
  * list, the inspector, which covers some of the column's width for as long as
- * it is open; and everywhere, a draft longer than one line, which takes a row
- * for every line until it is sent. Both are measured back in here, so the
- * request is what it would be without them and only the window resizing (or a
- * keyboard on the glass) changes it. The floating key panel takes no layout
+ * it is open, plus any extra draft lines and the attachment tray. They are
+ * measured back in here. Only the window resizing or a keyboard on the
+ * glass changes it. The floating key panel takes no layout
  * height at all; it covers the host and the cursor's row is lifted past it
  * (see `floatingPadCover` and the fit controller).
  */
@@ -51,13 +50,16 @@ function hiddenListWidth(host: HTMLElement): number {
 }
 
 /**
- * How much shorter the pad's passing parts made the terminal: the lines a draft
- * has grown past its first. The key panel floats over the host instead, so it
- * costs the computer's terminal nothing.
+ * Return only the space taken in layout. The floating keypad and a compact
+ * tray over the landscape rail cost the computer's terminal nothing.
  */
 function coveredHeight(host: HTMLElement): number {
   const pad = host.parentElement?.querySelector<HTMLElement>(".full-terminal-pad");
-  return pad ? draftGrowth(pad) : 0;
+  if (!pad) return 0;
+  const fold = pad.querySelector<HTMLElement>(".attach-fold");
+  const trayHeight = fold && fold.ownerDocument.defaultView?.getComputedStyle(fold).position !== "absolute"
+    ? fold.offsetHeight : 0;
+  return draftGrowth(pad) + trayHeight;
 }
 
 /**
@@ -68,7 +70,10 @@ function coveredHeight(host: HTMLElement): number {
 export function floatingPadCover(host: HTMLElement): number {
   const panel = host.parentElement?.querySelector<HTMLElement>(".pad-panel");
   if (!panel) return 0;
-  const box = host.getBoundingClientRect();
+  // The landscape rail occupies the space below the pan row. A panel
+  // covering only those controls does not cover a row of the grid.
+  const pan = host.querySelector(".full-terminal-pan")?.getBoundingClientRect();
+  const box = pan?.height ? pan : host.getBoundingClientRect();
   const top = panel.getBoundingClientRect().top;
   return Math.max(0, Math.min(box.height, box.bottom - top));
 }

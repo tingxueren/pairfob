@@ -61,6 +61,12 @@ describe("React session compose", () => {
     expect([input.selectionStart, input.selectionEnd]).toEqual([1, 4]);
     expect(input.value).toBe("正在编辑的文字");
     const more = appRoot().querySelector<HTMLButtonElement>(".dock-keys-btn")!;
+    const touch = new view.PointerEvent("pointerdown", { pointerType: "touch", cancelable: true });
+    act(() => { more.dispatchEvent(touch); });
+    expect(touch.defaultPrevented).toBe(false);
+    const mouse = new view.MouseEvent("mousedown", { button: 0, cancelable: true });
+    act(() => { more.dispatchEvent(mouse); });
+    expect(mouse.defaultPrevented).toBe(true);
     const down = new view.PointerEvent("pointerdown", { button: 0, cancelable: true });
     act(() => { more.dispatchEvent(down); });
     expect(down.defaultPrevented).toBe(true);

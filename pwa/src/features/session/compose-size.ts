@@ -32,7 +32,7 @@ export type ComposeRoom = {
   frame: number;
   /**
    * Dense dock only (a short landscape screen): the height the terminal keeps
-   * whatever the draft. The complete terminal's is its host's own minimum,
+   * whatever the draft. The complete terminal's is its preferred host size,
    * five rows and the scroll row; the guided buffer's is three rows, its
    * padding and the scroll row under it.
    */
@@ -65,7 +65,12 @@ function terminalFloor(dock: HTMLElement, termRow: number): number | undefined {
   if (!view || !dock.classList.contains("is-dense") || !shortLandscape(view)) return undefined;
   const px = (value: string): number => Number.parseFloat(value) || 0;
   const host = dock.parentElement?.querySelector<HTMLElement>(":scope > .full-terminal-host");
-  if (host) return px(view.getComputedStyle(host).minHeight);
+  if (host) {
+    // A soft keyboard can force a shorter viewport. Only the keyboard may
+    // borrow this space: let a long draft scroll inside its field.
+    const style = view.getComputedStyle(host);
+    return Math.max(px(style.minHeight), px(style.flexBasis));
+  }
   const stage = dock.closest(".pane-root")?.querySelector<HTMLElement>(".term-stage");
   const term = stage?.querySelector<HTMLElement>(".term");
   if (!stage || !term) return undefined;

@@ -3,15 +3,15 @@ import { composeIME } from "./compose-store";
 
 /** Keep pad presses from moving focus away from an active IME composition or selection. */
 export function preventComposeBlur(event: Event): void {
+  // Cancelling touch pointerdown suppresses the click in WebKit. The
+  // compatibility mousedown can keep focus without losing the tap.
+  if ("pointerType" in event && event.pointerType === "touch") return;
   event.preventDefault();
 }
 
 export function preventComposeBlurUnlessIME(event: Event): void {
-  // Cancelling touch pointerdown can suppress the subsequent click in
-  // WebKit. Keep focus on the field at mousedown instead. While composing,
-  // allow the keyboard's normal blur/commit sequence.
-  if ("pointerType" in event && event.pointerType === "touch") return;
-  if (!composeIME()) event.preventDefault();
+  // While composing, allow the keyboard's normal blur/commit sequence.
+  if (!composeIME()) preventComposeBlur(event);
 }
 
 /**
@@ -44,7 +44,11 @@ export function PadChromeButton(props: ButtonHTMLAttributes<HTMLButtonElement>) 
     const el = ref.current;
     if (!el) return;
     el.addEventListener("pointerdown", preventComposeBlur);
-    return () => el.removeEventListener("pointerdown", preventComposeBlur);
+    el.addEventListener("mousedown", preventComposeBlur);
+    return () => {
+      el.removeEventListener("pointerdown", preventComposeBlur);
+      el.removeEventListener("mousedown", preventComposeBlur);
+    };
   }, []);
   return <button {...props} ref={ref} />;
 }

@@ -85,9 +85,7 @@ export function PadPanel({ panel, onClose, onFieldClose = onClose, panelRef, chi
       if (!report && !focusRestoresPanel(event.target) && event.target.matches(field)) fold.current();
     };
     const input = (event: Event) => {
-      // An IME owns the field until compositionend: its updates must not fold
-      // the panel or clear a lock mid-word, and the pad's Enter is the one
-      // submit that finishes the composition itself.
+      // Candidate updates must never fold the panel or clear a lock mid-word.
       if (composeIME()) return;
       if (event.target instanceof Element && event.target.matches("textarea")) fold.current();
     };

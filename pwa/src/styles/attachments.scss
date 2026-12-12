@@ -61,8 +61,7 @@
 */
 .attach-fold.is-rest > .fold-body { overflow: visible; }
 
-/* In the complete terminal the tray's height is the computer's rows. It is
-   drawn or it is not, in one frame, and nothing here may ever ease it. */
+/* The complete terminal gives back the strip's height in one fit. */
 .attach-fold.is-instant { transition: none; }
 
 /*

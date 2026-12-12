@@ -269,17 +269,18 @@ html.page-zoomed .full-terminal-host .full-terminal-pan {
 }
 
 /*
-  Four 44px controls plus gaps are taller than the five-row host retained in
-  short landscape. Add a real grid row for the horizontal rail: it must not
-  float over either the session chrome or the terminal canvas. The row is the
-  rail and 2px either side; the floating pad takes none of it.
+  Keep five rows plus the horizontal rail as the preferred size when a draft
+  grows. If the keyboard leaves less than that, shrink the window onto the
+  grid. The fit controller keeps the minimum grid and lifts the cursor.
+  The rail takes its own row with 2px either side.
 */
 @media (max-height: 500px) and (orientation: landscape) {
   .full-terminal-host {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) 48px;
-    min-height: calc(var(--full-terminal-min-host-height, 128px) + 48px);
+    flex-basis: calc(var(--full-terminal-min-host-height, 128px) + 48px);
+    min-height: 0;
   }
 
   .full-terminal-pan {
@@ -303,7 +304,19 @@ html.page-zoomed .full-terminal-host .full-terminal-pan {
     scrollbar-width: thin;
   }
 
+  /* With the keyboard raised, the compact strip and the rail share a row.
+     Both can scroll sideways, leaving the cursor and the field unobstructed. */
+  .full-terminal-pad.is-dense > .attach-fold:has(> .attach-tray.is-compact) {
+    position: absolute;
+    bottom: 100%;
+    left: 10px;
+    right: calc(50% + 4px);
   }
+
+  .full-terminal-root:has(.full-terminal-pad.is-dense .attach-tray.is-compact) .full-terminal-scroll {
+    max-width: calc(50% - 4px);
+  }
+}
 
 .full-terminal-compose-form {
   display: flex;
@@ -481,7 +494,7 @@ html.full-terminal-active body {
 @media (hover: hover) and (pointer: fine) and (max-height: 500px) and (orientation: landscape) {
   #app.desk .full-terminal-host {
     display: block;
-    min-height: var(--full-terminal-min-host-height, 128px);
+    flex-basis: var(--full-terminal-min-host-height, 128px);
   }
 }
 

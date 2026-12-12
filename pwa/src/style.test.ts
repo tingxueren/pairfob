@@ -606,7 +606,8 @@ describe("UI accessibility guardrails", () => {
     expect(shortLandscape).toMatch(/\.full-terminal-host\s*\{[^}]*display:\s*grid/);
     // The rail's row is the rail and 2px either side: what it does not take, the key pad can.
     expect(shortLandscape).toMatch(/\.full-terminal-host\s*\{[^}]*grid-template-rows:\s*minmax\(0, 1fr\) 48px/);
-    expect(shortLandscape).toMatch(/\.full-terminal-host\s*\{[^}]*min-height:\s*calc\(var\(--full-terminal-min-host-height, 128px\) \+ 48px\)/);
+    expect(shortLandscape).toMatch(/\.full-terminal-host\s*\{[^}]*flex-basis:\s*calc\(var\(--full-terminal-min-host-height, 128px\) \+ 48px\)/);
+    expect(shortLandscape).toMatch(/\.full-terminal-host\s*\{[^}]*min-height:\s*0/);
     expect(shortLandscape).toMatch(/\.full-terminal-pan\s*\{[^}]*grid-row:\s*1/);
     expect(shortLandscape).toMatch(/\.full-terminal-scroll\s*\{[^}]*flex-direction:\s*row/);
     expect(shortLandscape).toMatch(/\.full-terminal-scroll\s*\{[^}]*position:\s*static/);

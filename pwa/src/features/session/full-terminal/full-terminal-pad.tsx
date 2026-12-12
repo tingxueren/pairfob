@@ -328,7 +328,7 @@ export function FullTerminalPad({ options, onPage }: FullTerminalPadProps) {
     className={dense ? "full-terminal-pad is-dense" : "full-terminal-pad"}
     data-input-mode={live ? "live" : "compose"}
   >
-    {/* Its height is terminal rows here: it never folds open or shut. */}
+    {/* The fit controller accounts for the whole tray in one frame. */}
     <AttachmentTray compact={keyboardOpen} instant />
     <FullTerminalPadControls optionsRef={optionsRef} padRef={padRef} paging={pointer} dense={dense} onPage={onPage} />
     {live

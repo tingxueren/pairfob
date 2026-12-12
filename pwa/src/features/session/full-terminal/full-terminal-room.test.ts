@@ -108,6 +108,34 @@ describe("the room the computer's terminal is sized against", () => {
     expect(floatingPadCover(host)).toBe(0);
   });
 
+  test("only the part of the keypad above the scroll rail covers output", () => {
+    const { host, pad } = shell("session");
+    const pan = document.createElement("div");
+    pan.className = "full-terminal-pan";
+    host.append(pan);
+    const panel = document.createElement("div");
+    panel.className = "pad-panel";
+    pad.append(panel);
+    box(host, 45, 215);
+    box(pan, 49, 159);
+    box(panel, 208, 52);
+    expect(floatingPadCover(host)).toBe(0);
+    box(panel, 161, 99);
+    expect(floatingPadCover(host)).toBe(47);
+  });
+
+  test("the attachment strip only gives back its own height when it takes a row", () => {
+    const { host, pad } = shell("session");
+    const fold = document.createElement("div");
+    fold.className = "attach-fold";
+    Object.defineProperty(fold, "offsetHeight", { value: 52 });
+    pad.append(fold);
+    draft(pad, 82);
+    expect(terminalRoom(host, { width: 382, height: 508 }).height).toBe(508 + 52 + 36);
+    fold.style.position = "absolute";
+    expect(terminalRoom(host, { width: 382, height: 560 }).height).toBe(560 + 36);
+  });
+
   test("a one-line draft takes nothing: the terminal is sized under it", () => {
     const { host, pad } = shell("session");
     draft(pad, 46);
