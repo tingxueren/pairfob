@@ -24,10 +24,11 @@ describe("the notification invitation", () => {
     expect(yieldTo).toMatch(/pointer-events:\s*none/);
   });
 
-  test("waits above the phone list's create button instead of covering it", () => {
-    const cleared = rule("#app:has(.create-fab) .notification-prompt");
+  test("clears the bottom bar and safe area without a second floating row", () => {
+    const cleared = rule("#app.tabs .notification-prompt");
     expect(cleared).toMatch(/bottom:\s*calc\(/);
     expect(cleared).toMatch(/var\(--tab-bar-h\)/);
-    expect(cleared).toMatch(/var\(--create-fab-h\)/);
+    expect(cleared).toContain("safe-area-inset-bottom");
+    expect(cleared).not.toContain("--create-fab-h");
   });
 });

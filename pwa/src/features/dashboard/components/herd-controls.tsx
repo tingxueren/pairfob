@@ -10,7 +10,7 @@ import { Button } from "../../../shared/ui/primitives";
 
 /**
  * Herd header controls: the grouping choice, the button that names it and the
- * floating create button. The choice is a typed preferences action, so a
+ * bottom bar create button. The choice is a typed preferences action, so a
  * subscribed list updates on its publication instead of asking the application
  * for a repaint.
  */
@@ -59,7 +59,7 @@ export function GroupModeButton({ mode, onOpen, iconOnly = false }: { mode: List
 }
 
 /**
- * The floating create button. A tap opens the create sheet; a hold offers the
+ * A tap opens the create sheet and a hold offers the
  * recent agent + workspace combinations to start again in one step.
  */
 export function CreateFab({ create, onCreate, onQuick }: {

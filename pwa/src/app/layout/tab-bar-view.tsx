@@ -3,6 +3,7 @@ import { t } from "../../lib/i18n";
 import { useKeptList } from "../../shared/react/use-presence";
 import { MOTION_MS } from "../../shared/ui/dom/motion";
 import { Swap } from "../../shared/ui/primitives";
+import { TabActionSlot } from "../../shared/react/tab-action";
 import type { LayoutMode } from "../layout";
 export type TabId = "sessions" | "board" | "settings";
 
@@ -57,6 +58,7 @@ export function TabBarView({ mode, count = 0, update = false, onSwitch = () => {
           {aria ? <span className="sr-only">{aria}</span> : null}
         </button>
       ))}
+      <TabActionSlot />
     </nav>
   );
 }

@@ -1,6 +1,6 @@
 /* --- Phone herd page ------------------------------------------------------------
    Option B header (computer title, grouping button, "needs you" strip), the
-   workspace section headings and the floating create button. The desktop rail
+   workspace section headings and the bottom bar create action. The desktop rail
    reuses the title, the grouping button, the strip and the headings; its frame
    and its sizes for them are in app/layout/styles/desk-rail.scss.
    ------------------------------------------------------------------------------ */
@@ -507,53 +507,41 @@ html:has(.herd-page) { scroll-padding-top: calc(var(--herd-head-h, 0px) + 64px);
   text-overflow: ellipsis;
 }
 
-/* Floating create; it folds to a round button while the list scrolls. The
-   height is shared with the notification invitation, which waits above it. */
-:root { --create-fab-h: 52px; }
+/* The tab row owns the safe area. Keep the action large enough to hold,
+   including while its label changes between ready and creating. */
 .create-fab {
-  position: fixed;
-  right: max(16px, env(safe-area-inset-right, 0px));
-  bottom: calc(var(--tab-bar-h) + env(safe-area-inset-bottom, 0px) + 14px);
-  z-index: 4;
-  min-height: var(--create-fab-h);
+  min-height: 44px;
+  width: var(--tab-side, 74px);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 18px 0 15px;
+  justify-content: center;
+  gap: 3px;
+  padding: 3px 4px;
   border: 0;
-  border-radius: 18px;
+  border-radius: 15px;
   background: var(--accent);
   color: var(--accent-ink);
-  font: 700 var(--text-subhead) var(--font);
-  box-shadow: 0 10px 24px -8px var(--accent-55);
+  font: 650 var(--text-secondary) var(--font);
   cursor: pointer;
 }
-
+.create-fab svg { flex: none; }
 .create-fab:disabled { opacity: 0.6; }
-
-.create-fab-label {
-  display: inline-block;
-  max-width: 6em;
-  overflow: hidden;
-  white-space: nowrap;
-  transition: max-width var(--dur-3) var(--ease), opacity var(--dur-2) var(--ease);
+.create-fab:not(:disabled):active { background: var(--accent-deep); }
+.create-fab-label { overflow-wrap: anywhere; line-height: 1.2; }
+@media (max-width: 379px) {
+  .create-fab-label { display: none; }
 }
-
-.create-fab { transition: padding var(--dur-3) var(--ease), gap var(--dur-3) var(--ease); }
-.herd-head.is-folded ~ .create-fab { padding: 0 16px; gap: 0; }
-.herd-head.is-folded ~ .create-fab .create-fab-label { max-width: 0; opacity: 0; }
+@media (min-width: 380px) {
+  .create-fab:disabled svg { display: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .herd-head,
   .host-title-name,
   .host-title-line,
   .herd-attn-pill,
-  .attn-strip,
-  .create-fab,
-  .create-fab-label { transition: none; }
+  .attn-strip { transition: none; }
   .host-title.is-pending .dot-pending { animation: none; }
   .attn-ticket.is-entering,
   .attn-ticket.is-leaving { animation: none; }
 }
-
-.herd-page .herd-list { padding-bottom: 84px; }

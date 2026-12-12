@@ -30,8 +30,7 @@
   pointer-events: none;
 }
 
-/* The phone list's floating create button keeps this corner too; the
-   invitation waits above it instead of sitting on it. */
-#app:has(.create-fab) .notification-prompt {
-  bottom: calc(var(--tab-bar-h) + env(safe-area-inset-bottom, 0px) + 14px + var(--create-fab-h) + 12px);
+/* The create action shares the bar's row. Leave the same clearance on every tab. */
+#app.tabs .notification-prompt {
+  bottom: calc(var(--tab-bar-h) + env(safe-area-inset-bottom, 0px) + 12px);
 }

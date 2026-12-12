@@ -7,6 +7,7 @@ import { BootRecovery } from "../pages/boot/boot-recovery";
 import { ConnectScreen } from "../pages/connect/connect-page";
 import { useBootBlocked } from "../features/connection/hooks";
 import { TabBarView } from "./layout/tab-bar-view";
+import { TabActionProvider } from "../shared/react/tab-action";
 import { getAppFrame, subscribeAppFrame, type FrameSnapshot } from "./frame";
 import { useAppShell, type ShellLayout } from "./shell";
 import { connectedPresentation, requireConnectedPresentation, subscribePresentation } from "./presentation";
@@ -22,7 +23,11 @@ export function App() {
   if (!layout) return null;
   const Tabs = connected?.TabBar ?? TabBarView;
   const Prompt = connected?.NotificationPrompt;
-  return <>{pageFor(layout, frame)}{layout.shell.tabs ? <Tabs mode={layout.mode} /> : null}{Prompt && <Prompt />}</>;
+  return <TabActionProvider>
+    {pageFor(layout, frame)}
+    {layout.shell.tabs ? <Tabs mode={layout.mode} /> : null}
+    {Prompt && <Prompt />}
+  </TabActionProvider>;
 }
 
 function ReadingBoot() {

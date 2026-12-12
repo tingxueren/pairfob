@@ -10,6 +10,7 @@ import { AppNotice } from "../../../app/notice";
 import { HerdBanners } from "../../../features/connection/herd-banners";
 import { HerdSessionSwitch } from "../../herd-sessions/herd-session-row";
 import { CreateFab, GroupModeButton } from "./herd-controls";
+import { TabAction } from "../../../shared/react/tab-action";
 import type { HerdActions, ReadAllReceipt } from "../actions";
 import type { HerdViewModel } from "../model/herd-view";
 import { openAttentionSheet } from "./attention-sheet";
@@ -270,7 +271,9 @@ export function HerdScreen({
       <AppNotice />
       <HerdList view={view} actions={screenActions} variant="page" />
       {/* Empty or still reading: the list area owns the one create action (or none). */}
-      {view.create && view.groups.length ? <CreateFab create={view.create} onCreate={actions.openCreate} onQuick={() => actions.openQuickCreate()} /> : null}
+      {view.create && view.groups.length ? <TabAction>
+        <CreateFab create={view.create} onCreate={actions.openCreate} onQuick={() => actions.openQuickCreate()} />
+      </TabAction> : null}
     </div>
   );
 }
