@@ -371,7 +371,7 @@ The builder signs both Darwin architectures with a timestamp and hardened
 runtime **before** calculating SHA256SUMS. Darwin builds enable CGO and link
 the macOS Security framework for non-interactive Keychain reads; Xcode Command
 Line Tools and its macOS SDK are required. Both Darwin architectures target
-macOS 12.0 (Go 1.26's minimum), rather than inheriting the build Mac's deployment
+macOS 13.0 (Go 1.27's minimum), rather than inheriting the build Mac's deployment
 target. Linux binaries remain CGO-free. The daemon publisher requires
 `PAIRFOB_MACOS_TEAM_ID` and verifies both signatures before touching the download
 channels. It rejects ad-hoc signatures, the wrong team/identifier, and designated

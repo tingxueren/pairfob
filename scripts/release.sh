@@ -64,10 +64,10 @@ for os in darwin linux; do
     # Linux remains static; macOS builds retain the native Keychain reader.
     build_env=(CGO_ENABLED=0)
     if [[ "$os" == darwin && "$(uname -s)" == Darwin ]]; then
-      # Match Go 1.26's minimum OS instead of inheriting the build Mac's OS.
-      build_env=(CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=12.0
-        "CGO_CFLAGS=-O2 -g -mmacosx-version-min=12.0"
-        "CGO_LDFLAGS=-O2 -g -mmacosx-version-min=12.0")
+      # Match Go 1.27's minimum OS instead of inheriting the build Mac's OS.
+      build_env=(CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=13.0
+        "CGO_CFLAGS=-O2 -g -mmacosx-version-min=13.0"
+        "CGO_LDFLAGS=-O2 -g -mmacosx-version-min=13.0")
     fi
     env "${build_env[@]}" GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "$dest" ./cmd/pairfob
     if [[ "$os" == darwin ]]; then

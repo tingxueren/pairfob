@@ -91,7 +91,7 @@ JSFAIL
 trap finish EXIT
 [[ "$(uname -s)" == Linux ]] || { echo 'Use --runner dorm-dev; compile and render on Linux' >&2; exit 2; }
 export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
-export GOTOOLCHAIN=go1.26.11
+export GOTOOLCHAIN=go1.27.5
 export PAIRFOB_CORE_UI_INPUT="$repo/$input"
 PAIRFOB_CORE_UI_SOURCE=$(node scripts/core-ui/source-digest.cjs)
 export PAIRFOB_CORE_UI_SOURCE

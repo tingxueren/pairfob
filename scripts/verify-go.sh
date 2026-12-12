@@ -152,7 +152,7 @@ run_race() {
 }
 
 run_vuln() {
-  step "go vulnerability scan" go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
+  step "go vulnerability scan" go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 }
 
 # The EXIT trap runs after this function has returned, so the paths are global.

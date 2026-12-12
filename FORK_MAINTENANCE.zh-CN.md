@@ -63,7 +63,7 @@ bash scripts/verify-core-ui.sh --runner dorm-dev
 脚本通过既有 SSH 别名读取 `m3=local,dorm-dev=dorm-dev,nerd=nerd,mini=mini`。
 不重配 SSH、不安装二进制、不读配对密钥、不发送终端输入，也不重启 Core。
 节点需要 Node、`~/.local/bin/hc` 和自维护 Pairfob；dorm-dev 另外需要仓库依赖、
-Go 1.26.11、Bun，以及 Playwright 1.61.0 和对应 Chromium。现有浏览器工具在
+Go 1.27.5、Bun，以及 Playwright 1.61.0 和对应 Chromium。现有浏览器工具在
 `.dev/browser-tools/node_modules/playwright`；可用 `PAIRFOB_PLAYWRIGHT_MODULE`
 指定已安装模块。脚本不自动安装依赖。测试服务器仅监听 loopback，独占默认
 5197 端口；冲突时失败，用 `PAIRFOB_CORE_UI_PORT` 改端口，不清理别人进程。
@@ -110,7 +110,7 @@ PAIRFOB_EXPECT_BINARY_COMMIT=<目标commit至少7位> \
 ## 自编译 Linux 二进制推广
 
 维护分支的版本取自 `herdr-plugin.toml`，以三段 SemVer 递增。先完成完整门禁和
-四节点网页验收，再用 Go 1.26.11、`CGO_ENABLED=0`、`-trimpath` 构建
+四节点网页验收，再用 Go 1.27.5、`CGO_ENABLED=0`、`-trimpath` 构建
 `./cmd/pairfob`；将版本及 `tingxueren/<完整源码commit>@<UTC构建时间>`
 写入 `main.version` 和 `main.commit`，同时保存 SHA-256 与构建清单。
 
