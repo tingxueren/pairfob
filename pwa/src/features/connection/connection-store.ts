@@ -21,10 +21,11 @@ export type Phase = "boot" | "connect" | "pairing" | "resuming" | "live" | "pick
 
 /**
  * Why boot is holding with saved computers instead of deciding a screen:
- * the catalog could not be read, the origin config could not be read, or the
- * browser reports no network. None of these is a request to pair again.
+ * the catalog, origin config, session assets or network are unavailable.
+ * Only the pre-import file check can retry without a page reload after
+ * an asset failure. None of these is a request to pair again.
  */
-export type BootBlock = "storage" | "origin" | "offline" | "assets";
+export type BootBlock = "storage" | "origin" | "offline" | "session-files" | "assets";
 
 export type ConnectionRecord = {
   phase: Phase;

@@ -1,6 +1,7 @@
 import { bindSessionPresentation } from "../features/connection/presentation-ready";
 import { installConnectedPresentation } from "./presentation";
 import { markAppPerformance } from "../lib/performance-marks";
+import { prepareSessionAssets } from "./session-assets";
 
 type Runtime = typeof import("./connected-runtime");
 let runtime: Runtime | null = null;
@@ -12,7 +13,7 @@ export const connectedRuntime = () => runtime;
 export function loadConnectedRuntime(): Promise<Runtime> {
   if (runtime) return Promise.resolve(runtime);
   markAppPerformance("connected-load-start");
-  return loading ??= import("./connected-runtime").then(value => {
+  return loading ??= prepareSessionAssets().then(() => import("./connected-runtime")).then(value => {
     runtime = value;
     installConnectedPresentation(value.presentation);
     for (const listener of [...listeners]) listener(value);

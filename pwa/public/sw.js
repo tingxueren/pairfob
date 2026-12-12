@@ -148,13 +148,24 @@ async function cacheShellResponse(request, response) {
 }
 
 const assetReads = new Map();
+// Captive portals and stale deploys can return a 200 HTML page for a chunk.
+// A previously cached bad response must not block a future healthy download.
+function usableAsset(path, response) {
+  if (!response?.ok) return false;
+  if (!assetPath(path) || !/\.(?:css|js)$/.test(path)) return true;
+  if (response.status !== 200 || response.headers.get("content-length") === "0") return false;
+  const mime = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  return path.endsWith(".css") ? mime === "text/css" : /^(?:application|text)\/(?:javascript|ecmascript)$/.test(mime);
+}
+
 async function cacheAsset(request) {
-  const key = new URL(typeof request === "string" ? request : request.url, self.location.origin).href;
+  const url = new URL(typeof request === "string" ? request : request.url, self.location.origin);
+  const key = url.href;
   const cache = await caches.open(CACHE);
   const current = await cache.match(request);
-  if (current) return current;
+  if (usableAsset(url.pathname, current)) return current;
   const previous = await caches.match(request);
-  if (previous) {
+  if (usableAsset(url.pathname, previous)) {
     // Own reused bytes before the older generation can be removed on upgrade.
     await cache.put(request, previous.clone());
     return previous;
@@ -162,7 +173,7 @@ async function cacheAsset(request) {
   let pending = assetReads.get(key);
   if (!pending) {
     pending = fetch(request).then(response => {
-      if (!response.ok || response.type !== "basic") throw new Error("Asset unavailable");
+      if (response.type !== "basic" || !usableAsset(url.pathname, response)) throw new Error("Asset unavailable");
       return cacheSuccessful(request, response);
     }).finally(() => assetReads.delete(key));
     assetReads.set(key, pending);
@@ -171,11 +182,20 @@ async function cacheAsset(request) {
 }
 
 async function cacheFirst(request) {
-  await restoreAssetGraphs();
   const path = new URL(typeof request === "string" ? request : request.url, self.location.origin).pathname;
-  // Await static imports and CSS together. No dynamic children are prefetched.
-  await Promise.all((chunkDependencies.get(path) || [path]).map(cacheAsset));
-  return cacheAsset(request);
+  try {
+    await restoreAssetGraphs();
+    // Await static imports and CSS together. No dynamic children are prefetched.
+    await Promise.all((chunkDependencies.get(path) || [path]).map(cacheAsset));
+    return await cacheAsset(request);
+  } catch (error) {
+    // A full cache can still serve a live page. Shell publication uses
+    // cacheAsset directly and still requires every startup file to be saved.
+    if (!assetPath(path) || error?.name !== "QuotaExceededError") throw error;
+    const response = await fetch(request);
+    if (response.type !== "basic" || !usableAsset(path, response)) throw error;
+    return response;
+  }
 }
 
 async function shellNetworkFirst(event, request, fallback) {

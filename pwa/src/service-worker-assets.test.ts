@@ -12,13 +12,13 @@ const graph = {
     "/assets/session-c.js": ["/assets/app-a.js", "/assets/base-b.css", "/assets/session-c.js", "/assets/session-c.css"],
   },
 };
-function basic(body: string): Response {
-  const response = new Response(body);
+function basic(body: string, type = "text/html"): Response {
+  const response = new Response(body, { headers: { "content-type": type } });
   // Native SW fetches are basic; Node's synthetic Responses have type default.
   Object.defineProperty(response, "type", { value: "basic" });
   return response;
 }
-function harness() {
+function harness(quota = false) {
   const cached = new Map<string, Response>();
   const previous = new Map<string, Response>();
   const network = new Map<string, string>([
@@ -29,14 +29,19 @@ function harness() {
   const key = (request: string | Request) => new URL(typeof request === "string" ? request : request.url, origin).pathname;
   const cache = {
     match: async (request: string | Request) => cached.get(key(request))?.clone(),
-    put: async (request: string | Request, response: Response) => { cached.set(key(request), response.clone()); },
+    put: async (request: string | Request, response: Response) => {
+      if (quota && key(request).endsWith(".js")) throw new DOMException("Full", "QuotaExceededError");
+      cached.set(key(request), response.clone());
+    },
     keys: async () => [...cached.keys()].map(path => new Request(origin + path)),
   };
   const read = async (request: string | Request) => {
     const path = key(request);
     requests.push(path);
     if (!network.has(path)) throw new Error(`Offline: ${path}`);
-    return basic(network.get(path)!);
+    const data = network.get(path)!;
+    if (data.startsWith("<")) return basic(data);
+    return basic(data, path.endsWith(".js") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "application/octet-stream");
   };
   const scope = { location: { origin }, addEventListener() {} };
   const stores = { open: async () => cache, match: async (request: string | Request) =>
@@ -51,7 +56,7 @@ function harness() {
 
 test("reused assets belong to the new shell before an older cache is deleted", async () => {
   const h = harness();
-  h.previous.set("/assets/app-a.js", basic("old shared bytes"));
+  h.previous.set("/assets/app-a.js", basic("old shared bytes", "text/javascript"));
   h.network.delete("/assets/app-a.js");
   await h.create().cacheShellResponse("/pair", basic(html));
   h.previous.clear();
@@ -92,6 +97,30 @@ test("an unvisited feature fails offline without replacing a cached shell", asyn
   h.network.clear();
   await expect(worker.cacheFirst(new Request(origin + "/assets/session-c.js"))).rejects.toThrow();
   expect(await h.cached.get("/pair")!.text()).toBe(html);
+});
+
+test("a 200 HTML fallback cannot poison the cache, including a bad copy from an older worker", async () => {
+  const path = "/assets/session-c.js";
+  const h = harness();
+  const worker = h.create();
+  h.network.set(path, "<html>temporarily unavailable</html>");
+  await expect(worker.cacheFirst(new Request(origin + path))).rejects.toThrow("Asset unavailable");
+  expect(h.cached.has(path)).toBe(false);
+  h.previous.set(path, basic("<html>old error</html>"));
+  h.network.set(path, "session");
+  expect(await (await worker.cacheFirst(new Request(origin + path))).text()).toBe("session");
+  expect(await h.cached.get(path)!.text()).toBe("session");
+});
+
+test("quota failure permits a live script without publishing a partial offline shell", async () => {
+  const h = harness(true);
+  const worker = h.create();
+  h.cached.set("/pair", basic("working shell"));
+  await expect(worker.cacheShellResponse("/pair", basic(html))).rejects.toThrow();
+  expect(await h.cached.get("/pair")!.text()).toBe("working shell");
+  const path = "/assets/session-c.js";
+  expect(await (await worker.cacheFirst(new Request(origin + path))).text()).toBe("session");
+  expect(h.cached.has(path)).toBe(false);
 });
 
 test("asset metadata cannot authorize API, traversal or external requests", () => {

@@ -14,6 +14,17 @@ export function assetGraph(manifest: BuildManifest) {
   return { schema: 1, startup: startupAssets(manifest).map(path), chunks };
 }
 
+/** Static files needed only once a saved or newly paired computer is opened. */
+export function connectedAssets(manifest: BuildManifest): string[] {
+  const initial = new Set(startupAssets(manifest));
+  return dependencyAssets(manifest, "src/app/connected-runtime.ts")
+    .filter(file => !initial.has(file) && /\.(?:js|css)$/.test(file))
+    .map(file => {
+      if (!/^assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(file)) throw new Error("Invalid connected asset");
+      return `/${file}`;
+    });
+}
+
 export async function writeAssetManifest(directory: string): Promise<string> {
   const manifest = JSON.parse(await readFile(resolve(directory, ".vite/manifest.json"), "utf8"));
   const graph = assetGraph(manifest);
@@ -24,9 +35,13 @@ export async function writeAssetManifest(directory: string): Promise<string> {
   const url = `/assets/pwa-assets-${hash}.json`;
   await writeFile(resolve(directory, url.slice(1)), content);
   const index = resolve(directory, "index.html");
-  const html = (await readFile(index, "utf8")).replace(/\s*<meta name="pairfob-assets" content="[^"]+"\s*\/>/g, "");
+  const html = (await readFile(index, "utf8")).replace(/\s*<meta name="pairfob-(?:connected-)?assets" content="[^"]*"\s*\/>/g, "");
   if (!html.includes("</head>")) throw new Error("Missing application HTML head");
-  await writeFile(index, html.replace("</head>", `  <meta name="pairfob-assets" content="${url}" />\n  </head>`));
+  const hints = [
+    `<meta name="pairfob-assets" content="${url}" />`,
+    `<meta name="pairfob-connected-assets" content="${connectedAssets(manifest).join(" ")}" />`,
+  ];
+  await writeFile(index, html.replace("</head>", `  ${hints.join("\n    ")}\n  </head>`));
   return url;
 }
 

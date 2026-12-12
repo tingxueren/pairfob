@@ -5,6 +5,7 @@ import { requestBootPairAnyway, requestBootRetry } from "../../app/boot-actions"
 import type { BootBlock } from "../../features/connection/connection-store";
 
 const COPY: Record<BootBlock, { title: CopyKey; help: CopyKey }> = {
+  "session-files": { title: "boot.assetsUnavailable", help: "boot.sessionRetryHelp" },
   assets: { title: "boot.assetsUnavailable", help: "boot.assetsReloadHelp" },
   storage: { title: "boot.storageUnavailable", help: "boot.storageRetryHelp" },
   origin: { title: "boot.originUnavailable", help: "boot.originRetryHelp" },
@@ -23,6 +24,7 @@ export function BootRecovery({ block, reload = () => location.reload() }: { bloc
     <Button className="btn" onClick={block === "assets" ? reload : requestBootRetry}>
       {t(block === "assets" ? "update.reload" : "retry")}
     </Button>
+    {block === "session-files" && <Button className="text-link" onClick={reload}>{t("update.reload")}</Button>}
     {block === "storage"
       ? <Button className="text-link boot-pair-anyway" onClick={requestBootPairAnyway}>{t("boot.pairAnyway")}</Button>
       : null}

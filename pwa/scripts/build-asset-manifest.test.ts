@@ -1,5 +1,18 @@
 import { expect, test } from "bun:test";
-import { assetGraph } from "./build-asset-manifest";
+import { assetGraph, connectedAssets } from "./build-asset-manifest";
+
+test("the session hint adds only new static scripts and styles to the startup closure", () => {
+  const key = "src/app/connected-runtime.ts";
+  const manifest = {
+    "index.html": { isEntry: true, file: "assets/app.js", imports: ["common"], dynamicImports: [key] },
+    common: { file: "assets/shared.js", css: ["assets/base.css"] },
+    [key]: { file: "assets/session.js", imports: ["common", "input"], css: ["assets/session.css"], dynamicImports: ["terminal"] },
+    input: { file: "assets/input.js", css: ["assets/input.css"], assets: ["assets/photo.png"] },
+    terminal: { file: "assets/xterm.js" },
+  };
+  expect(connectedAssets(manifest)).toEqual(["/assets/input.css", "/assets/input.js", "/assets/session.css", "/assets/session.js"]);
+  expect(() => connectedAssets({ ...manifest, input: { file: "../outside.js" } })).toThrow();
+});
 
 test("startup excludes deferred features while every chunk carries its own offline dependencies", () => {
   const graph = assetGraph({

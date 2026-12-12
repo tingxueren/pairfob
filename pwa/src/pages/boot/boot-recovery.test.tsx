@@ -24,9 +24,19 @@ test("a failed module import offers an explicit refresh and never retries or dis
     expect(reloads).toBe(1);
     expect(retries).toBe(0);
     expect(pairings).toBe(0);
-    act(() => root.render(<BootRecovery block="origin" reload={() => reloads++} />));
-    act(() => element.querySelector<HTMLButtonElement>("button")!.click());
+    act(() => root.render(<BootRecovery block="session-files" reload={() => reloads++} />));
+    const buttons = element.querySelectorAll<HTMLButtonElement>("button");
+    expect(buttons).toHaveLength(2);
+    expect(buttons[1].textContent).toBe("Refresh page");
+    act(() => buttons[0].click());
     expect(retries).toBe(1);
     expect(reloads).toBe(1);
+    act(() => buttons[1].click());
+    expect(reloads).toBe(2);
+    expect(pairings).toBe(0);
+    act(() => root.render(<BootRecovery block="origin" reload={() => reloads++} />));
+    act(() => element.querySelector<HTMLButtonElement>("button")!.click());
+    expect(retries).toBe(2);
+    expect(reloads).toBe(2);
   } finally { act(() => root.unmount()); element.remove(); release(); }
 });

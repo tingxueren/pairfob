@@ -9,6 +9,7 @@ import { backgroundAndroidUpdateCheck } from "../features/settings/android-updat
 import { isNativeRuntime, relayOrigin } from "../lib/runtime-config";
 import { track } from "../lib/telemetry";
 import { connectedRuntime, loadConnectedRuntime, subscribeConnectedRuntime } from "./connected-loader";
+import { SessionAssetsUnavailable } from "./session-assets";
 import { reloadComputers as reloadCatalog } from "../features/connection/catalog-load";
 import { loadCatalog } from "../lib/credentials";
 import { bindInputMode } from "./input-mode";
@@ -387,6 +388,12 @@ async function boot(generation: number, firstConfigRead?: Promise<ConfigRead>): 
       if (generation !== bootGeneration) return;
     } catch (error) {
       if (generation !== bootGeneration) return;
+      if (error instanceof SessionAssetsUnavailable) {
+        // No module import has run. A retry can stay in this page and use
+        // the existing visible-only backoff and reachability signals.
+        holdBoot("session-files", generation);
+        return;
+      }
       showError(messageOf(error), true);
       holdBoot("assets", generation);
       return;
