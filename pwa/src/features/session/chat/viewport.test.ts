@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import "../../../../test-support/boot-dom";
-import { captureTraceViewport, restoreTraceViewport } from "./viewport";
+import { captureTraceViewport, restoreReadingPlace, restoreTraceViewport } from "./viewport";
+import { readingAnchorId } from "../../../lib/agent-trace-cache";
 
 function rect(top: number, height: number): DOMRect {
   return { top, bottom: top + height, left: 0, right: 300, width: 300, height, x: 0, y: top, toJSON() {} };
@@ -12,6 +13,20 @@ beforeEach(() => {
     <div data-trace-anchor="kept"></div>
     <div data-trace-anchor="last"></div>
   </div>`;
+});
+
+test("a returning computer only restores a matching anchor after a fresh read", () => {
+  const stream = document.querySelector<HTMLElement>("#stream")!;
+  const place = { ownerKey: "owner", anchorId: readingAnchorId("kept"), offset: -20, unread: true };
+  stream.scrollTop = 100;
+  stream.getBoundingClientRect = () => rect(100, 200);
+  const kept = stream.children[1] as HTMLElement;
+  kept.getBoundingClientRect = () => rect(150, 130);
+  expect(restoreReadingPlace(stream, place)).toBeTrue();
+  expect(stream.scrollTop).toBe(170);
+  kept.remove();
+  expect(restoreReadingPlace(stream, place)).toBeFalse();
+  expect(stream.scrollTop).toBe(170);
 });
 
 test("restores the first visible transcript anchor through a prepend", () => {

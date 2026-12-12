@@ -94,7 +94,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 let syncTimers: number[] = [];
-let rafIds: number[] = [];
+let syncFrame: number | undefined;
 let viewportGeneration = 0;
 
 function clearSyncTimers(): void {
@@ -103,24 +103,29 @@ function clearSyncTimers(): void {
 }
 
 function clearRaf(): void {
-  for (const id of rafIds) window.cancelAnimationFrame(id);
-  rafIds = [];
+  if (syncFrame !== undefined) cancelAnimationFrame(syncFrame);
+  syncFrame = undefined;
 }
 
 /** iOS often applies the keyboard inset after focus, not on the first resize. */
-export function scheduleVisualViewport(onResize?: () => void): void {
+export function scheduleVisualViewport(onResize?: (frame: ViewportFrame) => void): void {
   const generation = viewportGeneration;
   const run = (): void => {
     if (generation !== viewportGeneration) return;
-    trackKeyboard(applyVisualViewport(), keyboardListener);
-    onResize?.();
+    const frame = applyVisualViewport();
+    trackKeyboard(frame, keyboardListener);
+    onResize?.(frame);
   };
-  run();
-  rafIds.push(requestAnimationFrame(run));
+  clearRaf();
   clearSyncTimers();
+  syncFrame = requestAnimationFrame(() => {
+    syncFrame = undefined;
+    run();
+  });
   for (const delay of [80, 180, 360]) {
     syncTimers.push(window.setTimeout(run, delay));
   }
+  run();
 }
 
 let releaseViewport: (() => void) | null = null;
@@ -138,18 +143,24 @@ export function bindVisualViewport(onResize: () => void, onKeyboard?: (open: boo
   keyboardListener = onKeyboard;
   let height = applyVisualViewport().height;
   let width = window.innerWidth;
-  const resized = (): void => {
-    if (generation !== viewportGeneration) return;
-    const frame = applyVisualViewport();
+  // Delayed focus samples and native resizes share a baseline. Keep sampling
+  // a late keyboard even when no resize arrives, but restore reading position
+  // only when the shell has actually changed size.
+  const notifySize = (frame: ViewportFrame): void => {
     const changed = frame.height !== height || window.innerWidth !== width;
     height = frame.height;
     width = window.innerWidth;
-    trackKeyboard(frame, keyboardListener);
     if (changed) onResize();
+  };
+  const resized = (): void => {
+    if (generation !== viewportGeneration) return;
+    const frame = applyVisualViewport();
+    trackKeyboard(frame, keyboardListener);
+    notifySize(frame);
   };
   const focused = (event: Event): void => {
     if (generation !== viewportGeneration) return;
-    if (isEditableTarget(event.target)) scheduleVisualViewport(onResize);
+    if (isEditableTarget(event.target)) scheduleVisualViewport(notifySize);
   };
   window.visualViewport?.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("scroll", applyVisualViewport);

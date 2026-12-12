@@ -177,7 +177,7 @@ function conversationLabel(agent: AgentCard): string {
   return workspace;
 }
 
-function looksLikeMachineTitle(text: string, agent: AgentCard): boolean {
+function looksLikeMachineTitle(text: string, agent: AgentCard, appTab = false): boolean {
   const lower = text.toLowerCase();
   if (MACHINE_TITLES.has(lower)) return true;
   if (agent.agent && lower === agent.agent.trim().toLowerCase()) return true;
@@ -193,7 +193,7 @@ function looksLikeMachineTitle(text: string, agent: AgentCard): boolean {
   if (/^[^@\s]+@\S+/.test(text)) return true;
   if (text.includes("/") && !/\s/.test(text) && text.split("/").length >= 2) return true;
   if (agent.cwd && same(text, agent.cwd)) return true;
-  if (same(text, cwdName(agent.cwd)) || same(text, agent.workspaceLabel)) return true;
+  if (!appTab && (same(text, cwdName(agent.cwd)) || same(text, agent.workspaceLabel))) return true;
   return false;
 }
 
@@ -263,7 +263,8 @@ export function agentTitle(agent: AgentCard, group: ListGroup = "flat"): string 
   const named = cleanOscTitle(agent.paneLabel?.trim() ?? "", agent);
   if (named && !looksLikeMachineTitle(named, agent)) return named;
   const tab = visibleTabLabel(agent.tabLabel);
-  if (agent.agent.trim() && tab && !looksLikeMachineTitle(tab, agent)) return tab;
+  // A named Herdr App tab may deliberately share its project's name.
+  if (agent.agent.trim() && tab && !looksLikeMachineTitle(tab, agent, agent.tabId?.startsWith("app:"))) return tab;
   if (group !== "space") {
     const conversation = conversationLabel(agent);
     if (conversation) return conversation;

@@ -561,6 +561,7 @@ export const zh = {
   "chat.placeholder": "给 Agent 发消息",
   "chat.waitingConfirm": "Agent 在终端里等你确认。",
   "chat.newReply": "新回复",
+  "chat.jumpLatest": "回到最新",
   "chat.streamAria": "对话",
   "chat.composeAria": "给 Agent 发消息",
   "chat.copyReplyAria": "复制这条 Agent 回答",

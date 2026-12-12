@@ -40,6 +40,14 @@ describe("Codex terminal titles", () => {
     }
   });
 
+  test("App tab labels may equal the project without promoting automatic folder titles", () => {
+    const agent = { ...card("Ready | pairfob"), tabId: "app:t19", tabLabel: "pairfob" };
+    expect(agentTitle(agent, "space")).toBe("pairfob");
+    expect(agentTitle({ ...agent, tabId: "default" }, "space")).toBe("codex");
+    expect(agentTitle({ ...agent, tabLabel: "main" }, "space")).toBe("codex");
+    expect(agentTitle({ ...agent, tabLabel: "/repo/pairfob" }, "space")).toBe("codex");
+  });
+
   test("an explicitly named App tab wins over the automatic Codex task", () => {
     const agent = { ...card("排查钉钉文档归档原因 | RelayOne-Employee"), workspaceLabel: "RelayOne-Employee", tabLabel: "林维维护" };
     expect(agentTitle(agent)).toBe("林维维护");

@@ -492,7 +492,7 @@ test("same daemon session and occupant keep the reading place when the view remo
   expect(chatSnapshot().agentTraceFollow).toBeFalse();
 });
 
-test("opening the pane again starts at the latest turn, not the place left behind", async () => {
+test("reopening the same pane restores the place and offers a jump without claiming a new reply", async () => {
   await act(async () => mount());
   await act(async () => { await refreshAgentTrace(); });
   const oldStream = appRoot().querySelector<HTMLElement>(".agent-stream")!;
@@ -504,8 +504,8 @@ test("opening the pane again starts at the latest turn, not the place left behin
   // openPane: the pane view resets, then the cached transcript is adopted.
   applyTrace({ agentTraceItems: [], agentTraceLoadState: "cold", agentTraceFollow: false, agentTraceUnread: true });
   expect(restoreAgentTrace("p1")).toBeTrue();
-  expect(cachedAgentTrace("p1")?.viewport).toBeUndefined();
-  expect(chatSnapshot()).toMatchObject({ agentTraceFollow: true, agentTraceUnread: false });
+  expect(cachedAgentTrace("p1")?.viewport?.scrollTop).toBe(135);
+  expect(chatSnapshot()).toMatchObject({ agentTraceFollow: false, agentTraceUnread: false });
   const height = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, "scrollHeight");
   Object.defineProperty(window.HTMLElement.prototype, "scrollHeight", { configurable: true, get() { return 1000; } });
   try {
@@ -514,10 +514,15 @@ test("opening the pane again starts at the latest turn, not the place left behin
     if (height) Object.defineProperty(window.HTMLElement.prototype, "scrollHeight", height);
     else delete (window.HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
   }
-  expect(appRoot().querySelector<HTMLElement>(".agent-stream")!.scrollTop).toBe(1000);
+  expect(appRoot().querySelector<HTMLElement>(".agent-stream")!.scrollTop).toBe(135);
+  const jump = appRoot().querySelector<HTMLButtonElement>(".agent-jump")!;
+  expect(jump.hidden).toBeFalse();
+  expect(jump.textContent).toMatch(/回到最新|Jump to latest/);
+  await act(async () => jump.click());
+  expect(chatSnapshot()).toMatchObject({ agentTraceFollow: true, agentTraceUnread: false });
 });
 
-test("switching back to chat mode starts at the latest turn", async () => {
+test("switching back from the terminal keeps the same owner's reading position", async () => {
   await act(async () => mount());
   await act(async () => { await refreshAgentTrace(); });
   const stream = appRoot().querySelector<HTMLElement>(".agent-stream")!;
@@ -526,8 +531,8 @@ test("switching back to chat mode starts at the latest turn", async () => {
   await act(async () => { leaveAgentChat({ paint: false }); unmountSyncRoot(); });
   expect(cachedAgentTrace("p1")?.viewport?.follow).toBeFalse();
   await act(async () => { enterAgentChat(); await Promise.resolve(); });
-  expect(cachedAgentTrace("p1")?.viewport?.follow ?? true).toBeTrue();
-  expect(chatSnapshot()).toMatchObject({ agentTraceFollow: true, agentTraceUnread: false });
+  expect(cachedAgentTrace("p1")?.viewport?.follow).toBeFalse();
+  expect(chatSnapshot().agentTraceFollow).toBeFalse();
 });
 
 test("view cleanup saves the retired owner's reading posture", async () => {

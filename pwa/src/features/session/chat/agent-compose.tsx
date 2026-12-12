@@ -113,7 +113,11 @@ export function typeIntoAgentCompose(event: KeyboardEvent): void {
  * it was sent from (the reader may switch panes while it is on the wire).
  */
 export function submitAgentMessage(): Promise<void> {
+  // A tap can arrive before the keyboard commits its candidate. The stored
+  // draft may still be the text from before composition started.
+  if (composeIME()) return Promise.resolve();
   return Promise.resolve(requestSend(async (paths) => {
+    if (composeIME()) return;
     if (!paths.length) {
       await submitAgentPrompt();
       return;
@@ -186,35 +190,35 @@ export function AgentCompose() {
     setComposeDraft(initial.text);
     field.value = initial.text;
     setLimited(initial.truncated);
-    const syncDraft = () => {
+    const syncDraft = (finish = false) => {
       const session = liveSession();
       const paneId = openPaneId();
       const incarnation = currentViewIncarnation();
       const fitted = fitOperationPrompt(field.value);
-      setComposeDraft(fitted.text);
+      if (finish) finishComposeComposition(fitted.text);
+      else setComposeDraft(fitted.text);
       if (composeOwnerMoved(session, paneId, incarnation) || !field.isConnected) return;
       field.value = fitted.text;
       setLimited(fitted.truncated);
       sizeField(field);
       publishAgentChatUI();
     };
-    field.addEventListener("input", () => {
-      if (composeIME()) sizeField(field);
-      else syncDraft();
+    field.addEventListener("input", (event) => {
+      if (!composeIME()) {
+        syncDraft();
+        return;
+      }
+      // Some iOS keyboards omit compositionend. Only a subsequent ordinary
+      // edit confirms it ended. Interim pinyin can report isComposing=false.
+      if ("isComposing" in event && event.isComposing === false &&
+          "inputType" in event && typeof event.inputType === "string" &&
+          event.inputType && event.inputType !== "insertCompositionText" &&
+          event.inputType !== "deleteCompositionText" && event.inputType !== "deleteByComposition") {
+        syncDraft(true);
+      } else sizeField(field);
     }, { signal });
     field.addEventListener("compositionstart", () => { setComposeIME(true); }, { signal });
-    field.addEventListener("compositionend", () => {
-      const session = liveSession();
-      const paneId = openPaneId();
-      const incarnation = currentViewIncarnation();
-      const fitted = fitOperationPrompt(field.value);
-      finishComposeComposition(fitted.text);
-      if (composeOwnerMoved(session, paneId, incarnation) || !field.isConnected) return;
-      field.value = fitted.text;
-      setLimited(fitted.truncated);
-      sizeField(field);
-      publishAgentChatUI();
-    }, { signal });
+    field.addEventListener("compositionend", () => syncDraft(true), { signal });
     field.addEventListener("focus", () => { setComposeFocused(true); }, { signal });
     field.addEventListener("blur", () => { setComposeFocused(false); }, { signal });
     field.addEventListener("paste", acceptComposePaste, { signal });

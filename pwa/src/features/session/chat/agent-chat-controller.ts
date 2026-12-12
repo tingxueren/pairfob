@@ -26,6 +26,7 @@ import { paneOwnerKey } from "../pane-owner";
 import { liveAgents, markPaneSubmitted, selectedAgent } from "../../dashboard/catalog-store";
 import { setPaneTermMode } from "../../settings/preferences-store";
 import { commitView } from "../../../app/host";
+import { hardwareKeyboard } from "../../../app/input-mode";
 import { appRoot } from "../../../app/dom-root";
 import { haptic } from "../../../lib/dom";
 import { canPromptAgent } from "../../../lib/dashboard";
@@ -37,7 +38,7 @@ import {
   cachedAgentTrace,
   cacheAgentTracePosture,
   cacheAgentTraceViewport,
-  forgetAgentTraceViewport,
+  takeReadingPlace,
   type AgentTraceViewport,
 } from "../../../lib/agent-trace-cache";
 import { isTraceMarker, type AgentTraceItem, type AgentTracePage } from "../../../lib/operations";
@@ -59,7 +60,7 @@ import { leaveFullTerminal } from "../full-terminal/full-terminal";
 import { sessionMayTakeFocus } from "../focus";
 import { agentEmptySpec, agentStreamSignature, type AgentEmptySpec } from "./model";
 import { publishAgentChatUI } from "./agent-chat-ui";
-import { captureTraceViewport, restoreTraceViewport } from "./viewport";
+import { captureTraceViewport, restoreReadingPlace, restoreTraceViewport } from "./viewport";
 import { glideToTail, glidingToTail, pinTail, pinnedTail } from "./tail-glide";
 
 function fingerprint(items: readonly AgentTraceItem[]): string {
@@ -198,16 +199,18 @@ export function restoreAgentReadingPosition(): void {
   if (stream && !restoreAgentViewport(stream)) stickAgentStream();
 }
 
-/**
- * Opening a pane paints its last transcript at once. The reading place does not
- * outlive the visit: every entry starts at the latest turn.
- */
+/** A reading place is valid only for the same daemon, session and occupant. */
 export function restoreAgentTrace(paneId: string): boolean {
-  const entry = cachedAgentTrace(paneId, currentAgentTraceOwnerKey());
+  const owner = currentAgentTraceOwnerKey();
+  if (!owner || paneId !== openPaneId()) return false;
+  const entry = cachedAgentTrace(paneId, owner);
   if (!entry) return false;
-  forgetAgentTraceViewport(paneId);
-  adoptTracePage(entry);
-  followTrace();
+  const place = entry.ownerKey === owner ? entry.viewport : undefined;
+  batch(() => {
+    adoptTracePage(entry);
+    if (place && !place.follow) applyTrace({ agentTraceFollow: false, agentTraceUnread: place.unread });
+    else followTrace();
+  });
   return true;
 }
 
@@ -558,16 +561,20 @@ export function enterAgentChat(): void {
     haptic(8);
     switchComposeView(() => {
       setPaneTermMode(openPaneId(), "agent");
-      forgetAgentTraceViewport(openPaneId());
       batch(() => {
         setFullTerminal(false);
         setAgentChat(true);
-        followTrace();
+        if (!restoreAgentTrace(openPaneId())) followTrace();
       });
     });
     commitView();
     void refreshAgentTrace();
-    queueMicrotask(() => composeEl()?.focus({ preventScroll: true }));
+    const owner = currentAgentTraceOwnerKey();
+    queueMicrotask(() => {
+      if (hardwareKeyboard() && isAgentChat() && owner === currentAgentTraceOwnerKey() && sessionMayTakeFocus()) {
+        composeEl()?.focus({ preventScroll: true });
+      }
+    });
   };
   if (isFullTerminal()) {
     void leaveFullTerminal({ rememberGuided: false, paint: false }).then(() => {
@@ -656,7 +663,12 @@ export function patchAgentChat(opts?: {
   if (!ownerIsCurrent(session, paneId) || currentViewIncarnation() !== incarnation) return true;
   const painted = streamEl();
   if (!painted || painted !== stream) return true;
-  if (follow) (opts?.glide ? glideToTail : pinTail)(painted);
+  const saved = chatSnapshot().agentTraceLoadState === "ready" && chatSnapshot().agentTraceItems.length
+    ? takeReadingPlace(currentAgentTraceOwnerKey()) : undefined;
+  if (saved && follow && !opts?.glide && restoreReadingPlace(painted, saved)) {
+    applyTrace({ agentTraceFollow: false, agentTraceUnread: saved.unread });
+    if (!ownerIsCurrent(session, paneId) || currentViewIncarnation() !== incarnation || streamEl() !== painted) return false;
+  } else if (follow) (opts?.glide ? glideToTail : pinTail)(painted);
   else if (!unchanged || opts?.older) {
     const restored = restoreTraceViewport(painted, viewport);
     if (!restored && opts?.older) painted.scrollTop = painted.scrollHeight - previousHeight + previousTop;
@@ -703,7 +715,7 @@ function releasePromptOwner(owner: { lockId: number }, live: boolean): void {
   syncChatDock();
   stickAgentStream();
   // The reply can land while the reader is in the list or the inspector.
-  if (!composeFocused() && sessionMayTakeFocus()) composeEl()?.focus({ preventScroll: true });
+  if (!composeFocused() && hardwareKeyboard() && sessionMayTakeFocus()) composeEl()?.focus({ preventScroll: true });
 }
 
 /**

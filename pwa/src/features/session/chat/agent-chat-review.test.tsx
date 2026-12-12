@@ -257,6 +257,36 @@ test("a retired trace request cannot overwrite the new pane or release its activ
   expect(appRoot().textContent).toContain("Current reply");
 });
 
+test("an interrupted IME cannot submit a stale prefix and recovers on the next committed edit", async () => {
+  const submitted: string[] = [];
+  setSession({ promptAgent: async (input: { text: string }) => {
+    submitted.push(input.text);
+    return { outcome: "applied" };
+  } });
+  setComposeDraft("草稿");
+  act(mount);
+  const input = field();
+  const edit = (value: string, inputType: string, isComposing: boolean) => {
+    input.value = value;
+    input.dispatchEvent(new happy.InputEvent("input", { inputType, isComposing, bubbles: true }) as unknown as Event);
+  };
+  const send = () => appRoot().querySelector<HTMLButtonElement>(".agent-compose .send-btn")!.click();
+  act(() => {
+    emit(input, "compositionstart");
+    edit("草稿n", "insertText", true);
+    edit("草稿ni", "insertCompositionText", false);
+    send();
+  });
+  expect(composeIME()).toBeTrue();
+  expect(composeDraft()).toBe("草稿");
+  expect(submitted).toEqual([]);
+  act(() => edit("草稿你好", "insertText", false));
+  expect(composeIME()).toBeFalse();
+  expect(composeDraft()).toBe("草稿你好");
+  await act(async () => { send(); });
+  expect(submitted).toEqual(["草稿你好"]);
+});
+
 test("IME text and selection survive notice/chrome publications and Enter does not submit early", async () => {
   // Keyboard Enter submits only where Return sends: an external keyboard or the
   // "Return sends" preference (a phone's Return adds a line by default).

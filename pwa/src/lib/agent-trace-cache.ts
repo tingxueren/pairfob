@@ -31,6 +31,44 @@ export type AgentTraceCacheEntry = {
 const MAX_CACHED_PANES = 6;
 const MAX_DETAILS_PER_PANE = 32;
 const entries = new Map<string, AgentTraceCacheEntry>();
+// Only a compact locator travels with a pooled computer. A DOM anchor can
+// include a prompt excerpt, so never carry the raw string across a switch.
+export type ReadingPlace = Pick<AgentTraceViewport, "offset" | "ordinal" | "unread"> & {
+  ownerKey: string;
+  anchorId: number;
+};
+const returning = new Map<string, ReadingPlace>();
+
+/** FNV-1a for matching a turn within an already authenticated pane. */
+export function readingAnchorId(anchor: string): number {
+  let value = 2166136261;
+  for (let i = 0; i < anchor.length; i++) value = Math.imul(value ^ anchor.charCodeAt(i), 16777619);
+  return value >>> 0;
+}
+
+export function readingPlaces(): ReadingPlace[] {
+  const places = new Map(returning);
+  for (const { ownerKey, viewport } of entries.values()) {
+    if (!ownerKey || !viewport) continue;
+    places.delete(ownerKey);
+    if (!viewport.follow && viewport.anchor) {
+      const { anchor, offset, ordinal, unread } = viewport;
+      places.set(ownerKey, { ownerKey, anchorId: readingAnchorId(anchor), offset, ordinal, unread });
+    }
+  }
+  return [...places.values()].slice(-MAX_CACHED_PANES);
+}
+
+export function adoptReadingPlaces(places: readonly ReadingPlace[]): void {
+  returning.clear();
+  for (const place of places) returning.set(place.ownerKey, place);
+}
+
+export function takeReadingPlace(ownerKey: string): ReadingPlace | undefined {
+  const place = returning.get(ownerKey);
+  returning.delete(ownerKey);
+  return place;
+}
 const details = new Map<string, Map<string, AgentTraceDetailState>>();
 let detailRevision = 0;
 
@@ -109,6 +147,7 @@ export function forgetAgentTrace(paneId: string): void {
 }
 
 export function clearAgentTraceCache(): void {
+  returning.clear();
   entries.clear();
   if (details.size) detailRevision += 1;
   details.clear();

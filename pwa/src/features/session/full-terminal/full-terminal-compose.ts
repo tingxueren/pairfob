@@ -15,6 +15,7 @@ import { setPaneComposeLive } from "../../settings/preferences-store";
 import { haptic } from "../../../lib/dom";
 import { showError } from "../../../app/notices-store";
 import { fitComposeHeight } from "../compose-size";
+import { preventComposeBlurUnlessIME } from "../compose-focus";
 import { returnAddsNewline, withQuickCommand, withSlashCommand } from "../compose-keys";
 import { withKeyboardModifiers } from "../keypad/keypad";
 import { acceptComposePaste, attachmentMessage, markSentAttachments, requestSend } from "../guided/send-gate";
@@ -381,10 +382,6 @@ export function bindFullTerminalCompose(
     if (!alive || deferredSubmitQueued) return;
     if (transition({ type: "submit" }) === "submit") submit();
   };
-  const onSendPointerDown = (event: Event): void => {
-    // An active IME still needs the native blur/commit sequence on submission.
-    if (!composeIME()) event.preventDefault();
-  };
 
   setComposeDraft(fitOperationPrompt(composeDraft()).text);
   field.value = composeDraft();
@@ -418,7 +415,7 @@ export function bindFullTerminalCompose(
   field.addEventListener("keyup", onKeyUp);
   field.addEventListener("paste", acceptComposePaste);
   form.addEventListener("submit", onSubmit);
-  sendButton?.addEventListener("pointerdown", onSendPointerDown);
+  sendButton?.addEventListener("pointerdown", preventComposeBlurUnlessIME);
 
   const dispose = (): void => {
     if (!alive) return;
@@ -438,7 +435,7 @@ export function bindFullTerminalCompose(
     field.removeEventListener("keyup", onKeyUp);
     field.removeEventListener("paste", acceptComposePaste);
     form.removeEventListener("submit", onSubmit);
-    sendButton?.removeEventListener("pointerdown", onSendPointerDown);
+    sendButton?.removeEventListener("pointerdown", preventComposeBlurUnlessIME);
     if (padComposeBindings.get(form) === dispose) padComposeBindings.delete(form);
   };
   padComposeBindings.set(form, dispose);

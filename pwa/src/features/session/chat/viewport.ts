@@ -1,4 +1,4 @@
-import type { AgentTraceViewport } from "../../../lib/agent-trace-cache";
+import { readingAnchorId, type AgentTraceViewport, type ReadingPlace } from "../../../lib/agent-trace-cache";
 
 const MAX_SCROLL_PX = 10_000_000;
 
@@ -55,6 +55,17 @@ export function captureTraceViewport(
     }
   }
   return { anchor: "", offset: 0, ...at };
+}
+
+/** A fresh read after switching computers may no longer contain the old turn.
+ * Only move away from the latest reply when the same turn is on screen. */
+export function restoreReadingPlace(stream: HTMLElement, place: ReadingPlace): boolean {
+  const matches = anchorNodes(stream).filter((node) =>
+    readingAnchorId(node.dataset.traceAnchor || "") === place.anchorId &&
+    (place.ordinal === undefined || Number(node.dataset.traceOrdinal) === place.ordinal));
+  if (matches.length !== 1) return false;
+  stream.scrollTop = bounded(stream.scrollTop + relativeTop(stream, matches[0]) - place.offset);
+  return true;
 }
 
 /** Restore an anchor after React has committed changed/prepended transcript content. */

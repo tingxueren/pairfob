@@ -10,6 +10,7 @@
  * computers and sessions). A full page load starts with none.
  */
 import type { PairResult } from "../../lib/protocol/client";
+import { adoptReadingPlaces, readingPlaces, type ReadingPlace } from "../../lib/agent-trace-cache";
 import { computersStore, currentDaemonId, liveSession } from "../computers/catalog-store";
 import {
   adoptDashboardProjection,
@@ -25,6 +26,7 @@ export type RetainedView = {
   /** The Herdr session the rows were read from; pane ids repeat across sessions. */
   herdSession: string | null;
   dashboard: DashboardProjection;
+  reading: ReadingPlace[];
   identity: { herdHost: string; runtimeKind: string };
   takenAt: number;
 };
@@ -50,6 +52,7 @@ export function retainLiveView(): void {
     fingerprint: credential.fp,
     herdSession: session.herdSession?.() ?? null,
     dashboard,
+    reading: readingPlaces(),
     identity: { herdHost, runtimeKind },
     takenAt: Date.now(),
   });
@@ -96,6 +99,7 @@ function matching(
 /** Adopt a kept view. False and no write unless the credential already names its daemon. */
 export function adoptRetainedView(view: RetainedView): boolean {
   if (currentDaemonId() !== view.daemonId) return false;
+  adoptReadingPlaces(view.reading);
   adoptDashboardProjection(view.dashboard);
   applyRuntimeIdentity(view.identity);
   return true;

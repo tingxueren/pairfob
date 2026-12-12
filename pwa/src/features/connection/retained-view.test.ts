@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import "../../../test-support/boot-dom";
 import type { LiveSession } from "../../lib/protocol/session-types";
 import type { PairResult } from "../../lib/protocol/client";
+import { cacheAgentTrace, clearAgentTraceCache, readingAnchorId, takeReadingPlace } from "../../lib/agent-trace-cache";
 import { attachLiveSession, setCredential } from "../computers/catalog-store";
 import { applySnapshot, dashboardStore, resetDashboard } from "../dashboard/catalog-store";
 import { applyRuntimeIdentity, resetRuntime, runtimeStore } from "./runtime-store";
@@ -36,6 +37,7 @@ function painted(credential: PairResult, paneId: string, herd: string | null = n
 }
 
 beforeEach(() => {
+  clearAgentTraceCache();
   resetRetainedViewsForTests();
   resetDashboard();
   resetRuntime();
@@ -44,6 +46,25 @@ beforeEach(() => {
 });
 
 describe("a computer's kept view", () => {
+  test("a pooled return carries a one-use reading place without transcript or prompt text", () => {
+    const a = pair("a");
+    painted(a, "p1");
+    const ownerKey = "a:core:p1:original";
+    cacheAgentTrace("p1", {
+      ownerKey, items: [], signature: "private body", truncated: false, tail: 1, nextCursor: null, note: "",
+      viewport: { follow: false, unread: true, anchor: "private anchor", offset: -8, ordinal: 0, scrollTop: 47 },
+    });
+    retainLiveView();
+    clearAgentTraceCache();
+    const view = retainedViewFor(a, null)!;
+    expect(JSON.stringify(view.reading)).not.toContain("private");
+    expect(adoptRetainedView(view)).toBeTrue();
+    expect(takeReadingPlace("a:core:p1:new")).toBeUndefined();
+    expect(takeReadingPlace(ownerKey)).toEqual({
+      ownerKey, anchorId: readingAnchorId("private anchor"), offset: -8, ordinal: 0, unread: true,
+    });
+    expect(takeReadingPlace(ownerKey)).toBeUndefined();
+  });
   test("is kept only after a list was painted", () => {
     const a = pair("a");
     setCredential(a);

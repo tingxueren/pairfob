@@ -205,6 +205,7 @@ function useSendPointer(ref: RefObject<HTMLButtonElement | null>, onLongPress: (
     };
     const menu = (event: Event) => { if (timer || fired) event.preventDefault(); };
     el.addEventListener("pointerdown", down);
+    el.addEventListener("mousedown", preventComposeBlurUnlessIME);
     el.addEventListener("pointerup", clear);
     el.addEventListener("pointercancel", clear);
     el.addEventListener("pointerleave", clear);
@@ -213,6 +214,7 @@ function useSendPointer(ref: RefObject<HTMLButtonElement | null>, onLongPress: (
     return () => {
       clear();
       el.removeEventListener("pointerdown", down);
+      el.removeEventListener("mousedown", preventComposeBlurUnlessIME);
       el.removeEventListener("pointerup", clear);
       el.removeEventListener("pointercancel", clear);
       el.removeEventListener("pointerleave", clear);

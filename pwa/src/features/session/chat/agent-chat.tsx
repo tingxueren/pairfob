@@ -109,10 +109,13 @@ function AgentChatView({ includeBack, handlers }: AgentChatProps) {
   if (chat.agentTraceFollow) seen.current = items.length;
   const newSteps = items.slice(Math.min(seen.current, items.length)).filter((item) => item.type === "tool").length;
   // The chip leaves with the scroll it started (`.term-jump-out`), saying what it said when pressed.
-  const jumpShown = !chat.agentTraceFollow && chat.agentTraceUnread;
+  const jumpShown = !chat.agentTraceFollow;
   const jump = usePresence(jumpShown, MOTION_MS.press);
   const jumpLabel = useRef("");
-  if (jumpShown) jumpLabel.current = working && newSteps ? t("chat.newSteps", { n: newSteps }) : t(working ? "chat.newProgress" : "chat.newReply");
+  if (jumpShown) {
+    jumpLabel.current = !chat.agentTraceUnread ? t("chat.jumpLatest")
+      : working && newSteps ? t("chat.newSteps", { n: newSteps }) : t(working ? "chat.newProgress" : "chat.newReply");
+  }
   const openStep = useCallback((item: AgentTraceItem, steps: AgentTraceItem[], turn: TurnRef) => {
     // The sheet re-finds its turn on every trace update, so running steps finish in place.
     // The sheet re-finds its rows in the same list the card draws, so its index stays true.

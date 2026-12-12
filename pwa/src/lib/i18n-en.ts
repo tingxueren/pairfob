@@ -558,6 +558,7 @@ export const en: { [K in keyof typeof zh]: string } = {
   "chat.placeholder": "Send a message",
   "chat.waitingConfirm": "The agent is waiting for you in the terminal.",
   "chat.newReply": "new reply",
+  "chat.jumpLatest": "Jump to latest",
   "chat.streamAria": "Chat",
   "chat.composeAria": "Message the agent",
   "chat.copyReplyAria": "Copy this agent reply",

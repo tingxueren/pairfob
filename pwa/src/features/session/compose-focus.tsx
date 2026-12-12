@@ -7,6 +7,10 @@ export function preventComposeBlur(event: Event): void {
 }
 
 export function preventComposeBlurUnlessIME(event: Event): void {
+  // Cancelling touch pointerdown can suppress the subsequent click in
+  // WebKit. Keep focus on the field at mousedown instead. While composing,
+  // allow the keyboard's normal blur/commit sequence.
+  if ("pointerType" in event && event.pointerType === "touch") return;
   if (!composeIME()) event.preventDefault();
 }
 

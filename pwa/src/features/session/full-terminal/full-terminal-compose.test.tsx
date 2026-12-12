@@ -101,6 +101,11 @@ describe("React full-terminal compose", () => {
     const sendDown = new view.PointerEvent("pointerdown", { button: 0, cancelable: true });
     act(() => { send.dispatchEvent(sendDown); });
     expect(sendDown.defaultPrevented).toBe(true);
+    const finger = new view.PointerEvent("pointerdown", { pointerType: "touch", cancelable: true });
+    const mouse = new view.MouseEvent("mousedown", { cancelable: true });
+    act(() => { send.dispatchEvent(finger); send.dispatchEvent(mouse); });
+    expect(finger.defaultPrevented).toBeFalse();
+    expect(mouse.defaultPrevented).toBeTrue();
   });
 
   test("sends composed text before a distinct Enter command", () => {

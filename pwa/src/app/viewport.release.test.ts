@@ -57,6 +57,38 @@ test("viewport release retires already queued focus RAF before a replacement bin
   expect(newCalls).toBe(0);
 });
 
+test("focus samples catch a late inset once and deduplicate native resizes", () => {
+  const vv = Object.assign(new happy.EventTarget(), { scale: 1, height: 844, offsetTop: 0 });
+  const original = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
+  const field = document.createElement("textarea");
+  document.body.append(field);
+  const changes: number[] = [];
+  const stop = bindVisualViewport(() => changes.push(vv.height));
+  try {
+    // The DOM harness can have its own pending animation frames.
+    const pending = frames.size;
+    for (const type of ["focusin", "focusout", "focusin"]) {
+      field.dispatchEvent(new happy.Event(type, { bubbles: true }) as unknown as Event);
+    }
+    expect(frames.size).toBe(pending + 1);
+    fireFrames();
+    expect(changes).toEqual([]);
+    vv.height = 525;
+    for (const callback of [...timers.values()]) callback();
+    vv.dispatchEvent(new happy.Event("resize"));
+    expect(changes).toEqual([525]);
+    vv.height = 844;
+    vv.dispatchEvent(new happy.Event("resize"));
+    expect(changes).toEqual([525, 844]);
+  } finally {
+    stop();
+    field.remove();
+    if (original) Object.defineProperty(window, "visualViewport", original);
+    else Reflect.deleteProperty(window, "visualViewport");
+  }
+});
+
 test("stale viewport disposer cannot reset the replacement keyboard listener/timers", () => {
   let newCalls = 0;
   const oldStop = bindVisualViewport(() => {});
