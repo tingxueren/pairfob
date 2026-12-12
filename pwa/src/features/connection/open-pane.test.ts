@@ -60,6 +60,20 @@ afterEach(() => {
 });
 
 describe("openPane atomic transition", () => {
+  test("a named Herdr session must not inherit a draft from the default session", async () => {
+    await resetBoardTestDOM();
+    setPhase("live");
+    setCredential(credential());
+    attachLiveSession({ isConnected: () => true, herdSession: () => "other" } as LiveSession);
+    setScreen("home");
+    const scope = { daemonId: currentDaemonId(), paneId: "shared", mode: "guided" } as const;
+    writeStoredDraft(scope, { text: "default text" });
+    writeStoredDraft({ ...scope, herdSession: "other" }, { text: "named text" });
+    await openPaneWithOwner("shared", ports());
+    expect(composeStore.get().composeDraft).toBe("named text");
+    attachLiveSession(null);
+  });
+
   test("a destination draft is published once, never as an empty intermediate", async () => {
     await resetBoardTestDOM();
     setPhase("live");

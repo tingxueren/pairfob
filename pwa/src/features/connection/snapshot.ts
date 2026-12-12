@@ -5,6 +5,7 @@
  * (`applySnapshot`, `applyHerdTouches`). Chrome patches and `#app` classes stay
  * ports until core's declarative shell owns them.
  */
+import { noteFreshCatalog } from "../session/recovery/owner";
 import { boardStore } from "../board/layout-store";
 import { applySnapshot, dashboardStore, refreshBusy, setRefreshBusy } from "../dashboard/catalog-store";
 import { currentScreen, setScreen } from "../../app/navigation-store";
@@ -125,6 +126,8 @@ export async function refreshSnapshot(ports: SnapshotPorts): Promise<void> {
     // The dashboard/preferences publications can reenter too.
     if (!viewIsCurrent(session, viewVersion, ports)) return;
     const layoutUnchanged = previousLayoutSig === boardStore.get().lastLayoutSig;
+    noteFreshCatalog(session);
+    if (!viewIsCurrent(session, viewVersion, ports)) return;
     if (await ports.openPendingNotification(ports.openPane)) return;
     if (!viewIsCurrent(session, viewVersion, ports)) return;
     const screen = currentScreen();

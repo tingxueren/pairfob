@@ -545,3 +545,42 @@ html:has(.herd-page) { scroll-padding-top: calc(var(--herd-head-h, 0px) + 64px);
   .attn-ticket.is-entering,
   .attn-ticket.is-leaving { animation: none; }
 }
+
+.resume-pane {
+  display: flex;
+  align-items: center;
+  margin: 8px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.resume-pane-open,
+.resume-pane-dismiss {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+.resume-pane-open {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+  color: var(--ink);
+  gap: 10px;
+  font: 500 var(--text-secondary) var(--font);
+}
+.resume-pane-open svg { flex: none; color: var(--accent); }
+.resume-pane-open > span { min-width: 0; }
+.resume-pane-title {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.resume-pane-dismiss { min-width: 44px; justify-content: center; }
+.rail-list .resume-pane { margin-inline: 10px; }

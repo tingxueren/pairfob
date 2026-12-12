@@ -130,10 +130,12 @@ export function HerdScreen({
   view,
   actions,
   variant,
+  resume,
 }: {
   view: HerdViewModel;
   actions: HerdActions;
   variant: "page" | "rail";
+  resume?: React.ReactNode;
 }) {
   const root = useRef<HTMLElement>(null);
   const reveal = useReveal(view, root);
@@ -238,6 +240,7 @@ export function HerdScreen({
         {/* As on the page: an empty list already says Herdr is gone or silent, here and in the column beside it. */}
         {explained ? null : <HerdBanners tone={view.status.tone} />}
         <div className="rail-list">
+          {resume}
           <HerdList view={view} actions={screenActions} variant="rail" />
         </div>
         <RailFoot view={view} actions={actions} />
@@ -269,6 +272,7 @@ export function HerdScreen({
       {/* An empty list's panel already explains Herdr being gone or silent. */}
       {explained ? null : <HerdBanners tone={view.status.tone} />}
       <AppNotice />
+      {resume}
       <HerdList view={view} actions={screenActions} variant="page" />
       {/* Empty or still reading: the list area owns the one create action (or none). */}
       {view.create && view.groups.length ? <TabAction>

@@ -17,7 +17,7 @@
 import { rememberPane, paneComposeLive, paneTermMode } from "../settings/preferences-store";
 import { setComposeDraft, setComposeLive } from "../session/compose-store";
 import { setTraceNote } from "../session/chat/trace-store";
-import { currentDaemonId } from "../computers/catalog-store";
+import { currentDaemonId, currentHerdSession } from "../computers/catalog-store";
 import { getAppFrame } from "../../app/frame";
 import { setScreen } from "../../app/navigation-store";
 import { readStoredDraft } from "../session/drafts/state-drafts";
@@ -179,7 +179,7 @@ export async function openPaneWithOwner(paneId: string, ports: OpenPanePorts): P
       resolved === "full" ? "full" : resolved === "agent" && ports.canEnterAgentChat(agent) ? "agent" : "guided";
     setFullTerminal(mode === "full");
     setAgentChat(mode === "agent");
-    const draft = readStoredDraft({ daemonId: currentDaemonId(), paneId, mode });
+    const draft = readStoredDraft({ daemonId: currentDaemonId(), herdSession: currentHerdSession(), paneId, mode });
     setComposeDraft(draft.text);
     if (mode === "agent" && draft.error) setTraceNote(draft.error);
     const raised = noticesStore.get().notice?.scope;

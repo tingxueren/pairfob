@@ -9,6 +9,7 @@ import { sessionStore } from "../../features/session/session-store";
 import { boardStore, type BoardRecord } from "../../features/board/layout-store";
 import { navigationStore } from "../../app/navigation-store";
 import { createHerdActions } from "../../features/dashboard/actions";
+import { ResumePane } from "./resume-pane";
 import { HerdScreen } from "../../features/dashboard/components/herd-screen";
 import { buildHerdViewModel, herdAttentionCount, type HerdViewModel } from "../../features/dashboard/model/herd-view";
 import { createDomainUpdates, useDomainUpdates, type DomainWatch } from "../domain-updates";
@@ -72,9 +73,11 @@ export function useHerdAttentionCount(): number {
 }
 
 export function HomePage() {
-  return <HerdScreen view={useHerdView()} actions={actions} variant="page" />;
+  const view = useHerdView();
+  return <HerdScreen view={view} actions={actions} variant="page" resume={<ResumePane view={view} actions={actions} />} />;
 }
 
 export function HomeRail() {
-  return <HerdScreen view={useHerdView()} actions={actions} variant="rail" />;
+  const view = useHerdView();
+  return <HerdScreen view={view} actions={actions} variant="rail" resume={<ResumePane view={view} actions={actions} />} />;
 }

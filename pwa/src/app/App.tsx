@@ -17,6 +17,7 @@ export function App() {
   useEffect(bindSystemBack, []);
   const frame = useSyncExternalStore(subscribeAppFrame, getAppFrame);
   const connected = useSyncExternalStore(subscribePresentation, connectedPresentation);
+  useEffect(() => connected?.bindRecovery?.(), [connected]);
   useSyncExternalStore(subscribeLang, langRevision);
   useAppShell(frame.layout);
   const layout = frame.layout;
