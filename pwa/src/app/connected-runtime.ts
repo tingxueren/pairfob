@@ -6,11 +6,16 @@ import { consumeHerdAttention } from "../pages/home/herd-bridge";
 import { prepareSessionPaint } from "../features/session/guided/view";
 import type { ConnectedPresentation } from "./presentation";
 import { bindPaneReturn } from "../features/session/recovery/pane-return";
+import { bindDraftSettings } from "../features/session/recovery/draft-settings";
 import { NotificationPrompt } from "../pages/settings/notification-prompt";
 
 /** Ready as a unit before entering the first connected composition. */
 export const presentation: ConnectedPresentation = {
-  bindRecovery: bindPaneReturn,
+  bindRecovery() {
+    const releasePane = bindPaneReturn();
+    const releaseDrafts = bindDraftSettings();
+    return () => { releasePane(); releaseDrafts(); };
+  },
   NotificationPrompt,
   pageFor, TabBar, prepareFullTerminal, consumeHerdAttention, prepareSessionPaint,
   systemBackAction, subscribeBack: subscribeConnectedBack,

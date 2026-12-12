@@ -5,6 +5,7 @@ import { t } from "../../../lib/i18n";
 import { OPERATION_INPUT_LIMITS } from "../../../lib/operations";
 import { hardwareKeyboard, useHardwareKeyboard } from "../../../app/input-mode";
 import { bindFullTerminalCompose } from "./full-terminal-compose";
+import { useDraftRecovery } from "../recovery/draft-recovery";
 import { AttachButton } from "../attachments/attach-button";
 import { phoneEnterKeyHint } from "../compose-keys";
 import { fitComposeHeight } from "../compose-size";
@@ -67,7 +68,8 @@ export function FullTerminalCompose({ send, sendKey, modeSwitch }: FullTerminalC
 
   const aria = t("compose.batchAria");
 
-  return <form ref={formRef} className="full-terminal-compose-form">
+  const recovery = useDraftRecovery("full", fieldRef, fitComposeHeight);
+  return <>{recovery}<form ref={formRef} className="full-terminal-compose-form">
     <label className="sr-only" htmlFor="full-terminal-compose">{aria}</label>
     <AttachButton />
     <ComposeFrame field={fieldRef} draft={draft} live={false} focused={focused}
@@ -104,5 +106,5 @@ export function FullTerminalCompose({ send, sendKey, modeSwitch }: FullTerminalC
         longPressStops={sendState.working}
       />
     </div>
-  </form>;
+  </form></>;
 }

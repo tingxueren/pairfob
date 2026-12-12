@@ -128,6 +128,195 @@
   await fresh();
   await quiet();
   assert(await page.evaluate(() => !window.rec.bookmark()), "dismissed shortcut remained");
+  const drafts = async () => {
+    const settings = page.locator(".draft-preference [role=switch]");
+    const openSettings = async () => {
+      await press(page.locator(".tab-bar-item:visible, .rail-nav-item:visible").last());
+      await settings.waitFor();
+    };
+    await openSettings();
+    assert(await settings.getAttribute("aria-checked") === "false", "recovery defaulted to on");
+    await press(settings);
+    await page.waitForFunction(() => {
+      const toggle = document.querySelector(".draft-preference [role=switch]");
+      return !toggle.disabled;
+    });
+    assert(await settings.getAttribute("aria-checked") === "true",
+      "could not enable draft recovery " + await page.locator(".draft-preference").innerText());
+
+    const activate = async (mode, live = false) => {
+      await fresh();
+      await page.evaluate(async ({ mode, live }) => {
+        const { get, pane } = window.rec;
+        const choices = await get("/src/features/settings/preferences-store.ts");
+        choices.setPaneTermMode(pane, mode);
+        choices.setPaneComposeLive(pane, live);
+      }, { mode, live });
+      await open();
+      const actual = await page.evaluate(() => {
+        const { session } = window.rec;
+        return session.isAgentChat() ? "agent" : session.isFullTerminal() ? "full" : "guided";
+      });
+      assert(actual === mode, "fixture opened " + actual + " instead of " + mode);
+    };
+    const storage = async () => page.evaluate(async () => {
+      const api = await window.rec.get("/src/lib/draft-storage.ts");
+      return api.draftTransaction("readonly", ({ rows, vault }, done) => {
+        const read = rows.getAll();
+        read.onsuccess = () => done({
+          vault: !!vault,
+          nonExportable: vault?.key.extractable === false && vault.key.algorithm.name === "AES-GCM",
+          rows: read.result.map(row => ({
+            keys: Object.keys(row).sort().join(","),
+            encrypted: row.ciphertext instanceof ArrayBuffer && row.iv.length === 12,
+            size: row.ciphertext.byteLength,
+            version: String(row.iv),
+          })),
+        });
+      });
+    });
+    const count = async (n, why) => {
+      for (let i = 0; i < 30; ++i) {
+        if ((await storage()).rows.length === n) return;
+        await page.waitForTimeout(70);
+      }
+      throw Error(name + ": " + why + ", rows=" + (await storage()).rows.length);
+    };
+    const checkStorage = async sample => {
+      const data = await storage();
+      assert(data.nonExportable && data.rows.length === 1, "key missing or exportable");
+      const row = data.rows[0];
+      assert(row.keys === "at,ciphertext,daemonId,id,iv" && row.encrypted &&
+        row.size === new TextEncoder().encode(sample).length + 16, "unexpected stored fields");
+      const leaked = await page.evaluate(value => {
+        const stores = [window.recoveryDisk, localStorage, sessionStorage];
+        return stores.some(s => Array.from({ length: s.length }, (_, i) => s.getItem(s.key(i))).some(v => v.includes(value)))
+          || location.href.includes(value) || JSON.stringify(window.qa.calls).includes(value);
+      }, sample);
+      assert(!leaked, "draft leaked outside its encrypted entry");
+      return row.version;
+    };
+    const review = page.locator(".draft-return-review");
+    const insert = page.locator(".draft-return-insert");
+    const clearOfControls = async () => {
+      const layout = await page.locator(".draft-return").evaluate(draft => {
+        const box = draft.getBoundingClientRect();
+        const targets = document.querySelectorAll(".full-terminal-scroll button,.term-jump,.agent-jump");
+        return {
+          onScreen: box.left >= 0 && box.right <= innerWidth + 1 && box.top >= 0 && box.bottom <= innerHeight,
+          blocked: [...targets].some(button => {
+            const r = button.getBoundingClientRect();
+            return r.width && r.height && r.left < box.right && box.left < r.right &&
+              r.top < box.bottom && box.top < r.bottom;
+          }),
+          small: [...draft.querySelectorAll("button")].some(b => b.offsetWidth < 44 || b.offsetHeight < 44),
+        };
+      });
+      assert(layout.onScreen && !layout.blocked && !layout.small, "draft hit targets " + JSON.stringify(layout));
+    };
+    const field = page.locator(".agent-dock textarea:visible,.dock-form textarea:visible,.full-terminal-compose-input:visible").first();
+    const body = page.locator(".draft-return pre");
+    const tested = [];
+    for (const mode of ["agent", "guided", "full"]) {
+      await reload();
+      await activate(mode);
+      await field.waitFor();
+      const sample = "私人草稿 " + mode + " 🌿\nsecond line";
+      await field.fill(sample);
+      await count(1, mode + " not captured");
+      const version = await checkStorage(sample);
+      const edited = sample + "!";
+      await field.fill(edited);
+      await page.waitForTimeout(420);
+      assert(await checkStorage(edited) !== version, "edit reused a nonce");
+      await noWrites();
+      await reload();
+      await activate(mode);
+      await review.waitFor();
+      await clearOfControls();
+      assert(await field.inputValue() === "" && !await body.count(), "automatic draft disclosure");
+      const height = () => page.locator(".full-terminal-host").first().evaluate(el => el.getBoundingClientRect().height);
+      const before = mode === "full" ? await height() : 0;
+      await press(review);
+      await insert.waitFor();
+      await clearOfControls();
+      assert(await body.textContent() === edited, "wrong plaintext");
+      assert(await field.inputValue() === "", "review wrote into the field");
+      if (mode === "full") assert(before === await height(), "preview resized terminal");
+      if (touch) assert(!await field.evaluate(el => el === document.activeElement), "review raised the keyboard");
+      await press(insert);
+      await page.waitForFunction(value => window.rec.compose.composeDraft() === value, edited);
+      assert(await field.inputValue() === edited, "insertion missed field");
+      if (touch) assert(!await field.evaluate(el => el === document.activeElement), "restore raised the keyboard");
+      await noWrites();
+      await field.fill("");
+      await count(0, "manual clear did not erase");
+      tested.push(mode);
+    }
+    await reload();
+    await activate("guided");
+    // Exercise the DOM composition boundary. This is not an iOS keyboard.
+    await field.evaluate(el => {
+      el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      el.value = "zhong";
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true, inputType: "insertCompositionText" }));
+    });
+    await page.waitForTimeout(320);
+    await count(0, "in-progress composition saved");
+    await field.evaluate(el => {
+      el.value = "中文";
+      el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "中文" }));
+    });
+    await count(1, "committed composition missing");
+    await checkStorage("中文");
+    await page.evaluate(() => window.rec.state.setNetworkOnline(false));
+    await field.fill("previously verified, now offline");
+    await page.waitForTimeout(420);
+    await checkStorage("previously verified, now offline");
+    await field.fill("");
+    await count(0, "offline clear lost");
+    await page.evaluate(() => window.rec.state.setNetworkOnline(true));
+    await fresh();
+    await noWrites();
+    await field.fill("saved in guided only");
+    await count(1, "no guided record");
+    await reload();
+    await activate("agent");
+    await page.waitForTimeout(320);
+    assert(!await review.count(), "guided draft leaked to agent chat");
+    await reload();
+    await activate("guided");
+    await review.waitFor();
+    await press(review);
+    await body.waitFor();
+    await field.fill("my newer input");
+    assert(!await insert.count(), "old preview still actionable after a new edit");
+    await page.waitForTimeout(360);
+    await reload();
+    await activate("guided");
+    await press(review);
+    await body.waitFor();
+    assert(await body.textContent() === "my newer input", "newer text lost");
+    await press(page.locator(".draft-return-discard"));
+    await count(0, "discard failed");
+    await noWrites();
+    await field.fill("temporary material");
+    await count(1, "could not stage a draft for disable");
+    await reload();
+    await openSettings();
+    await press(settings);
+    await count(0, "switch left drafts");
+    assert(!(await storage()).vault, "switch left the encryption key");
+    await reload();
+    await activate("guided");
+    await field.fill("disabled");
+    await page.waitForTimeout(350);
+    await count(0, "disabled draft stored");
+    assert(!await review.count(), "recovery offered after deletion");
+    await noWrites();
+    return tested;
+  };
+  const modes = await drafts();
   await page.evaluate(() => window.endRecoveryTest());
-  return { cold: true, changedAgent: "rejected", terminal: "review", dismissed: true };
+  return { modes, cold: true, changedAgent: "rejected", terminal: "review", dismissed: true };
 })

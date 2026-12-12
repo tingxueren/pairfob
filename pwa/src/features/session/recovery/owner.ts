@@ -7,7 +7,13 @@ import { runtimeStore } from "../../connection/runtime-store";
 import { dashboardStore } from "../../dashboard/catalog-store";
 
 /** Retained cards are useful to draw, but never authorise a return or a draft. */
-let fresh: { session: LiveSession; view: number; herd: string | null } | null = null;
+let fresh: {
+  session: LiveSession;
+  view: number;
+  herd: string | null;
+  device: string | null;
+  daemon: string | null;
+} | null = null;
 const observers = new Set<() => void>();
 
 export function subscribeCatalogProof(listener: () => void): () => void {
@@ -17,7 +23,7 @@ export function subscribeCatalogProof(listener: () => void): () => void {
 
 export function noteFreshCatalog(session: LiveSession): void {
   if (liveSession() !== session) return;
-  fresh = { session, view: liveView(), herd: currentHerdSession() };
+  fresh = { session, view: liveView(), herd: currentHerdSession(), device: currentDeviceId(), daemon: currentDaemonId() };
   for (const listener of observers) listener();
 }
 
@@ -30,6 +36,7 @@ export function retireCatalogProof(): void {
 export function catalogVerified(): boolean {
   const session = liveSession();
   return !!session && fresh?.session === session && fresh.view === liveView() && fresh.herd === currentHerdSession()
+    && fresh.device === currentDeviceId() && fresh.daemon === currentDaemonId() && !session.isChecking?.()
     && phase() === "live" && dashboardStore.get().snapshotLoaded && !runtimeStore.get().identityPending
     && runtimeLiveness({ connected: session.isConnected(), networkOnline: networkOnline(),
       runtimeKind: runtimeStore.get().runtimeKind }) === "live";
@@ -49,9 +56,19 @@ export type RecoveryOwner = {
  * terminal, never described as a verified conversation.
  */
 export function recoveryOwner(paneId: string): RecoveryOwner | null {
+  return catalogVerified() ? displayedOwner(paneId) : null;
+}
+
+/** Only compare an existing binding while offline. This never authorises a
+ * new binding, a lookup or a return to a pane. */
+export function stillDisplays(owner: RecoveryOwner): boolean {
+  return displayedOwner(owner.paneId)?.identity === owner.identity;
+}
+
+function displayedOwner(paneId: string): RecoveryOwner | null {
   const deviceId = currentDeviceId();
   const daemonId = currentDaemonId();
-  if (!paneId || !deviceId || !daemonId || !catalogVerified()) return null;
+  if (!paneId || !deviceId || !daemonId) return null;
   const rows = dashboardStore.get().agents.filter(card => card.paneId === paneId);
   const row = rows[0];
   if (rows.length !== 1 || !row?.terminalId?.trim() || row.launchPending || !row.workspaceId) return null;

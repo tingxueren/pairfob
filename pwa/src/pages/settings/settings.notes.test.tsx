@@ -121,7 +121,9 @@ describe("settings notes and inline steps (actual App)", () => {
     mountSettings();
     const app = appRoot();
     expect([...app.querySelectorAll(".set-group-label")].map((el) => el.firstElementChild?.textContent))
-      .toEqual(["订阅余量", "会话默认", "这台设备"]);
+      .toEqual(["订阅余量", "会话默认", "本机草稿", "这台设备"]);
+    expect(app.querySelector(".draft-preference .set-foot")?.textContent).toContain("24 小时");
+    expect(app.querySelector(".draft-preference [role=switch]")?.getAttribute("aria-checked")).toBe("false");
     expect(app.querySelector(".set-help")).toBeNull();
     expect(app.querySelector('[aria-haspopup="dialog"]')).toBeNull();
     expect(app.querySelector(".session-defaults .set-foot")?.textContent).toContain("只影响新打开的会话");

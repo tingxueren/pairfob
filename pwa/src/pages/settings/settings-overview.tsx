@@ -12,6 +12,7 @@ import { SetGroup, SetItem, SetNavItem } from "../../shared/ui/primitives";
 import { AgentQuotaModule } from "../../pages/quota/quota-summary";
 import { ComputerPanel, type LinkState } from "./computer-panel";
 import { SessionDefaults } from "./settings-defaults";
+import { DraftPreference } from "./draft-preference";
 import { NotificationItem, type NotificationRowInput } from "./settings-notifications";
 
 export type SettingsOverviewInput = {
@@ -44,6 +45,7 @@ export function SettingsOverview({ input }: { input: SettingsOverviewInput }) {
       <AndroidUpdateCard />
       <AgentQuotaModule />
       <SessionDefaults mode={input.defaultTermMode} live={input.defaultComposeLive} enterSends={input.composeEnterSends} />
+      <DraftPreference />
       <SetGroup label={t(input.desk ? "set.deviceSection" : "settings.phoneSection")}>
         {input.notification && <NotificationItem input={input.notification} />}
         <SetItem className="theme-item" label={t("settings.themeAria")} trailing={<ThemeControl className="set-seg"><SegThumb /></ThemeControl>} />

@@ -1,4 +1,5 @@
 import { dropBookmark } from "./pane-bookmark.ts";
+import { forgetComputerDrafts } from "./draft-storage.ts";
 import { pickResumeCredential, validComputerAlias } from "./computer-catalog.ts";
 import { validDaemonId, validDeviceId } from "./identifiers.ts";
 import { b64url, b64urlDecode } from "./protocol/bytes.ts";
@@ -390,6 +391,8 @@ export async function deleteCredential(daemonId: string): Promise<void> {
       tx.onabort = () => reject(tx.error || new Error("credential delete aborted"));
     });
     dropBookmark(daemonId);
+    // A storage outage must not turn a successful unpair into a failed one.
+    await forgetComputerDrafts(daemonId).catch(() => undefined);
     recordConnectionDiagnostic({ event: "credential_deleted" });
   } catch (error) {
     recordConnectionDiagnostic({ event: "credential_delete_failed", code: storageFailureCode(error) });

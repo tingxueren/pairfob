@@ -1,0 +1,81 @@
+/* Float over output. Taking a row in the full terminal resizes a real PTY. */
+.draft-return {
+  position: absolute;
+  z-index: 4;
+  right: 10px;
+  bottom: calc(100% + 6px);
+  width: max-content;
+  max-width: min(460px, calc(100% - 20px));
+  max-height: min(45dvh, 320px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 3px 14px #0002;
+  font: 500 var(--text-secondary) var(--font);
+}
+.draft-return pre {
+  max-height: min(20dvh, 146px);
+  margin: 0;
+  padding: 12px;
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+  font: inherit;
+  user-select: text;
+}
+.draft-return-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 4px 5px;
+}
+.draft-return-row > span {
+  flex: 1 0 100%;
+  padding: 8px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.draft-return-row button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 9px;
+  font: inherit;
+  font-weight: 650;
+  background: none;
+  color: var(--ink);
+}
+.draft-return-row .draft-return-close { color: var(--muted); margin-left: auto; }
+.draft-return-row .draft-return-discard { color: var(--muted); }
+.draft-return-row .draft-return-insert {
+  border-radius: 12px;
+  padding-inline: 14px;
+  margin-right: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Keep page up/down and jump-to-latest independently tappable. On short
+   landscape panes the rail moves to its own row underneath the output. */
+.pane-root:has(.full-terminal-scroll) .draft-return {
+  right: 56px;
+  max-width: min(460px, calc(100% - 66px));
+}
+.pane-root:has(.term-jump:not([hidden]), .agent-jump:not([hidden])) .draft-return {
+  bottom: calc(100% + 62px);
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .pane-root:has(.full-terminal-scroll) .draft-return {
+    right: 10px;
+    bottom: calc(100% + 62px);
+    max-width: min(460px, calc(100% - 20px));
+  }
+}

@@ -8,6 +8,7 @@
 @use "./features/session/full-terminal/full-terminal";
 @use "./features/session/chat/agent-chat";
 @use "./features/session/chat/work-card";
+@use "./features/session/recovery/draft-recovery";
 @use "./styles/attachments";
 @use "./styles/attachment-viewer";
 @use "./features/session/guided/row-actions";

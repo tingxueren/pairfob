@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useDraftRecovery } from "../recovery/draft-recovery";
 import { operationBusy } from "../../operations/capabilities-store";
 import {
   composeDraft,
@@ -237,7 +238,9 @@ export function AgentCompose() {
   const prompt = t(!allowed ? "chat.cantSendPh" : selected?.status === "working" ? "chat.placeholderWorking" : "chat.placeholder");
   // A tablet with a keyboard has no hint line under the field: the field says what Enter does.
   const placeholder = keysInPlace && allowed ? `${prompt} · ${t("deskDock.hintChat")}` : prompt;
+  const recovery = useDraftRecovery("agent", input, sizeField);
   return <div className="dock agent-dock">
+    {recovery}
     {/* The needs-you card sits in the latest turn; this entry covers a reader scrolled away from it. It
         folds in and out as they scroll, so the transcript's box eases to its new height instead of jumping. */}
     <Fold open={selected?.status === "blocked" && !follow}>

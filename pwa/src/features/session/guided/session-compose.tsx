@@ -3,6 +3,7 @@ import { t } from "../../../lib/i18n";
 import { OPERATION_INPUT_LIMITS } from "../../../lib/operations";
 import {
   bindTermField,
+  syncSendButton,
   composeViewSnapshot,
   focusCompose,
   liveInputPreview,
@@ -11,6 +12,7 @@ import {
   submitTyped,
   subscribeComposeView,
 } from "./compose";
+import { useDraftRecovery } from "../recovery/draft-recovery";
 import { AttachButton } from "../attachments/attach-button";
 import { phoneEnterKeyHint } from "../compose-keys";
 import { useDeskPointer, useKeyboardHintsInPlace } from "../desk-pointer";
@@ -27,6 +29,11 @@ import {
 } from "./compose-controls";
 import { cancelStop, type StopTarget } from "./session-stop";
 import { resetSendGate } from "./send-gate";
+
+function fitRestoredField(field: HTMLTextAreaElement): void {
+  sizeCompose(field);
+  syncSendButton();
+}
 
 export type SessionComposeProps = {
   /** The session header carries a back control. Standalone, that also means the phone field. */
@@ -98,7 +105,8 @@ export function SessionCompose({ includeBack, phone = includeBack }: SessionComp
   // A pending send or stop belongs to this pane's dock; neither may fire after it leaves.
   useLayoutEffect(() => () => { resetSendGate(); cancelStop(); }, [paneId]);
 
-  return <form
+  const recovery = useDraftRecovery("guided", inputRef, fitRestoredField);
+  return <>{recovery}<form
     className={`dock-form${live ? " live" : ""}${pending ? " live-pending" : ""}`}
     onSubmit={(event) => {
       event.preventDefault();
@@ -148,5 +156,5 @@ export function SessionCompose({ includeBack, phone = includeBack }: SessionComp
         longPressStops={send.working && !live}
       />
     </div>
-  </form>;
+  </form></>;
 }
