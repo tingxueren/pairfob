@@ -31,7 +31,13 @@ function serverFor(state) {
     if (!/^(?:assets\/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(file) || !mime[extname(file)]) {
       return response.writeHead(404).end();
     }
-    if (state.urls.has(path)) state.reads++;
+    if (state.urls.has(path)) {
+      state.reads++;
+      if (state.waitForFirst && path === state.first) {
+        state.waitForFirst = false;
+        state.unblock?.();
+      }
+    }
     if (state.failure === path) return response.writeHead(503).end();
     if (state.failure === "portal" && path === state.script) {
       return response.writeHead(200, { "Content-Type": "text/html" }).end("<html>Sign in</html>");
@@ -41,8 +47,12 @@ function serverFor(state) {
     catch { return response.writeHead(404).end(); }
     response.writeHead(200, { "Content-Type": mime[extname(file)], "Cache-Control": "no-store" });
     // A real request must begin before the rest of the application's code can run.
-    if (path === state.entry && !state.configReads) {
-      state.unblock = () => { state.unblock = null; response.end(content); };
+    if (path === state.entry && (!state.configReads || state.waitForFirst)) {
+      state.unblock = () => {
+        if (!state.configReads || state.waitForFirst) return;
+        state.unblock = null;
+        response.end(content);
+      };
       return;
     }
     response.end(content);
@@ -122,6 +132,49 @@ async function exercise(page, origin, state, failure) {
   assert.equal(await page.locator(".pair-code-input").count(), 0);
 }
 
+async function coldSession(page, origin, state, fail) {
+  // Start with a saved computer, then evict only this private origin's shell.
+  state.failure = null;
+  state.configReads = 0;
+  state.reads = 0;
+  page.setDefaultTimeout(18000);
+  await page.goto(origin + "/pair", { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => navigator.serviceWorker?.controller &&
+    performance.getEntriesByName("pairfob:connect-interactive").length);
+  assert.equal(state.reads, 0);
+  await seedComputer(page, origin);
+  await page.evaluate(async () => {
+    localStorage.setItem("pairfob.saved-computers.v1", "1");
+    await (await navigator.serviceWorker.getRegistration()).unregister();
+    await Promise.all((await caches.keys()).map(key => caches.delete(key)));
+  });
+  await page.goto(origin + "/icon.svg");
+  assert.equal(await page.evaluate(() => !!navigator.serviceWorker.controller), false);
+  state.reads = 0;
+  state.configReads = 0;
+  state.waitForFirst = true;
+  state.failure = fail ? state.first : null;
+  try {
+    // The server holds the main module until both early requests reach it.
+    await page.goto(origin + "/pair", { waitUntil: "domcontentloaded" });
+    if (fail) {
+      const retry = page.locator('.boot-recovery[data-block="session-files"] .btn').first();
+      await retry.waitFor();
+      assert.equal(await page.evaluate(ready), false);
+      state.failure = null;
+      await retry.click();
+    }
+    await page.waitForFunction(ready);
+    assert.equal(state.configReads, fail ? 2 : 1);
+    if (!fail) assert.equal(state.reads, state.urls.size, "session requests must be shared with the installer");
+    assert.equal(await page.locator(".pair-code-input").count(), 0);
+    assert.equal(await page.evaluate(async () => !!await caches.match("/api/config")), false);
+  } finally {
+    state.waitForFirst = false;
+    state.failure = null;
+  }
+}
+
 export async function sessionStartup(browser, profile = {}) {
   const html = readFileSync(new URL("index.html", directory), "utf8");
   const paths = html.match(/name="pairfob-connected-assets" content="([^"]+)"/)?.[1].split(" ");
@@ -132,11 +185,18 @@ export async function sessionStartup(browser, profile = {}) {
   assert.ok(script && style && dependency);
   const entry = html.match(/<script type="module" crossorigin src="(\/assets\/index-[^"]+\.js)"/)?.[1];
   assert.ok(entry && html.includes("data-pairfob-origin"), "build with the ordered config module first");
-  const state = { urls: new Set(paths), script, style, entry };
+  assert.ok(paths[0].endsWith(".js"));
+  const state = { urls: new Set(paths), script, style, entry, first: paths[0] };
   const server = serverFor(state);
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
+    for (const fail of [false, true]) {
+      const context = await browser.newContext({ ...profile, serviceWorkers: "allow" });
+      try { await coldSession(await context.newPage(), origin, state, fail); }
+      catch (cause) { throw new Error("Cold session failed (" + (fail ? "retry" : "healthy") + ")", { cause }); }
+      finally { await context.close(); }
+    }
     for (const failure of [null, script, "offline", style, dependency, "portal", "config-body"]) {
       const context = await browser.newContext({ ...profile, serviceWorkers: "allow" });
       try { await exercise(await context.newPage(), origin, state, failure); }

@@ -1,4 +1,4 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { dependencyAssets, startupAssets, type BuildManifest } from "./performance-budget";
@@ -23,6 +23,15 @@ export function connectedAssets(manifest: BuildManifest): string[] {
       if (!/^assets\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(file)) throw new Error("Invalid connected asset");
       return `/${file}`;
     });
+}
+
+/** The cold-site reader can start one request before the main module runs. */
+export async function largestScriptFirst(files: string[], bytes: (file: string) => Promise<number>): Promise<string[]> {
+  const scripts = files.filter(file => file.endsWith(".js"));
+  if (!scripts.length) return files;
+  const sizes = await Promise.all(scripts.map(bytes));
+  const first = scripts[sizes.indexOf(Math.max(...sizes))];
+  return [first, ...files.filter(path => path !== first)];
 }
 
 /**
@@ -53,9 +62,11 @@ export async function writeAssetManifest(directory: string): Promise<string> {
   const index = resolve(directory, "index.html");
   const html = (await readFile(index, "utf8")).replace(/\s*<meta name="pairfob-(?:connected-)?assets" content="[^"]*"\s*\/>/g, "");
   if (!html.includes("</head>")) throw new Error("Missing application HTML head");
+  const session = await largestScriptFirst(connectedAssets(manifest), async file =>
+    (await stat(resolve(directory, file.slice(1)))).size);
   const hints = [
     `<meta name="pairfob-assets" content="${url}" />`,
-    `<meta name="pairfob-connected-assets" content="${connectedAssets(manifest).join(" ")}" />`,
+    `<meta name="pairfob-connected-assets" content="${session.join(" ")}" />`,
   ];
   const scheduled = scheduleOriginRequest(html, graph.startup);
   await writeFile(index, scheduled.replace("</head>", `  ${hints.join("\n    ")}\n  </head>`));

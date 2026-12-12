@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assetGraph, connectedAssets, scheduleOriginRequest } from "./build-asset-manifest";
+import { assetGraph, connectedAssets, largestScriptFirst, scheduleOriginRequest } from "./build-asset-manifest";
 
 test("the session hint adds only new static scripts and styles to the startup closure", () => {
   const key = "src/app/connected-runtime.ts";
@@ -61,4 +61,15 @@ test("the config module runs before index with one hashed URL, inside the startu
   expect(scheduleOriginRequest(page, ["https://other.test" + src])).toBe(page);
   expect(() => scheduleOriginRequest(entry, [src])).toThrow();
   expect(() => scheduleOriginRequest(preload, [src])).toThrow();
+});
+
+test("the cold hint starts with one largest session script and preserves all other files in order", async () => {
+  const files = ["/assets/main.css", "/assets/a.js", "/assets/b.js", "/assets/c.js"];
+  const size = async (file: string) => {
+    expect(file.endsWith(".js")).toBeTrue();
+    return file === files[1] ? 45 : 90;
+  };
+  expect(await largestScriptFirst(files, size)).toEqual([files[2], files[0], files[1], files[3]]);
+  expect(await largestScriptFirst([files[0]], size)).toEqual([files[0]]);
+  expect(await largestScriptFirst([], size)).toEqual([]);
 });

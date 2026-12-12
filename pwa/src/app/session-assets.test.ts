@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-  ensureSessionFiles, INSTALL_SHELL_CACHE, SessionAssetsUnavailable, shareWithInstallingWorker,
+  ensureSessionFiles, INSTALL_SHELL_CACHE, primeSessionScript, SessionAssetsUnavailable, shareWithInstallingWorker,
 } from "./session-assets";
 
 const js = "/assets/connected-runtime-b321.js";
@@ -156,4 +156,63 @@ test("an absent controller, a stuck write or denied storage never strands the li
     await shareWithInstallingWorker(page.workers, new Map([[js, script()]]), { open } as unknown as CacheStorage, 8);
     expect(page.listening()).toBeFalse();
   }
+});
+
+test("a cold session claims exactly one low-priority same-origin request and never reuses it on retry", async () => {
+  const reads: string[] = [];
+  const read = async (path: RequestInfo | URL, init?: RequestInit) => {
+    if (!reads.length) {
+      expect(init?.mode).toBe("same-origin");
+      expect(init?.priority).toBe("low");
+    }
+    reads.push(String(path));
+    return path === js ? script() : style();
+  };
+  const claim = primeSessionScript(list, read)!;
+  expect(reads).toEqual([js]);
+  const first = claim(list)!;
+  await ensureSessionFiles(list, first.read, miss);
+  first.release();
+  expect(reads).toEqual([js, css]);
+  expect(claim(list)).toBeUndefined();
+  await ensureSessionFiles(list, read, miss);
+  expect(reads).toEqual([js, css, js, css]);
+});
+
+test("bad or changed hints, unused reads and expired pages cannot feed a later boot", async () => {
+  const signals: AbortSignal[] = [];
+  const read = async (_: RequestInfo | URL, init?: RequestInit) => {
+    signals.push(init!.signal!);
+    return script();
+  };
+  for (const hint of ["", css, "https://other.test" + js, js + " /api/config", js + "?v=1"]) {
+    expect(primeSessionScript(hint, read)).toBeUndefined();
+  }
+  expect(signals).toHaveLength(0);
+  expect(primeSessionScript(list, read)!(js)).toBeUndefined();
+  const skipped = primeSessionScript(list, read)!(list)!;
+  await ensureSessionFiles(list, skipped.read, async path => path === js ? script() : style());
+  skipped.release();
+  const stale = primeSessionScript(list, read, 1)!;
+  await new Promise(resolve => setTimeout(resolve, 15));
+  expect(stale(list)).toBeUndefined();
+  expect(signals.map(s => s.aborted)).toEqual([true, true, true]);
+});
+
+test("an early portal, interruption or stalled body still goes through the session file checks", async () => {
+  for (const response of [async () => new Response("<html>Sign in</html>"), async () => { throw new Error("offline"); }]) {
+    const first = primeSessionScript(js, response)!(js)!;
+    await expect(ensureSessionFiles(js, first.read, miss)).rejects.toBeInstanceOf(SessionAssetsUnavailable);
+    first.release();
+  }
+  let stopped = false;
+  const stalled = primeSessionScript(js, async (_, options) => {
+    const value = script();
+    value.arrayBuffer = () => new Promise<ArrayBuffer>((_, reject) => {
+      options?.signal?.addEventListener("abort", () => { stopped = true; reject(Error("interrupted")); });
+    });
+    return value;
+  })!(js)!;
+  await expect(ensureSessionFiles(js, stalled.read, miss, 15)).rejects.toBeInstanceOf(SessionAssetsUnavailable);
+  expect(stopped).toBeTrue();
 });

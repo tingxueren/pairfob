@@ -24,6 +24,7 @@ export type DaemonVersion = { build: string; latest: string; error: boolean; che
 export const UNCERTAIN_WAIT_MS = 30_000;
 const views = new Map<string, DaemonVersion>();
 let nextCheckAt = 0;
+let lastCheckMissing = false;
 let releaseTimer: ReturnType<typeof setTimeout> | null = null;
 let observing = false;
 const listeners = new Set<() => void>();
@@ -115,8 +116,10 @@ export async function checkDaemonRelease(force = false): Promise<void> {
   flight = (async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
+    let missing = false;
     try {
       const response = await fetch(relayURL("/dl/VERSION"), { cache: "no-store", signal: controller.signal });
+      missing = response.status === 404;
       if (!response.ok) throw new Error("release unavailable");
       const value = (await response.text()).trim();
       if (!releaseParts(value)) throw new Error("invalid release version");
@@ -126,10 +129,14 @@ export async function checkDaemonRelease(force = false): Promise<void> {
       for (const view of views.values()) { view.latest = value; view.error = false; }
     } catch {
       releaseState = "error";
-      nextCheckAt = Date.now() + 60 * 1000;
+      // A self-hosted relay may not publish /dl/VERSION. Confirm a missing
+      // channel once after a minute, then leave longer between automatic reads.
+      // Network failures still retry after a minute. A manual check bypasses both.
+      nextCheckAt = Date.now() + (missing && lastCheckMissing ? 15 : 1) * 60_000;
       for (const view of views.values()) view.error = true;
     }
     finally {
+      lastCheckMissing = missing;
       clearTimeout(timer); flight = null;
       scheduleReleaseCheck();
       notifyUpdate();

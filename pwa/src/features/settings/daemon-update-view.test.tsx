@@ -223,6 +223,48 @@ test("failed release checks retry after one minute instead of waiting six hours"
   expect(daemonVersion()?.error).toBeFalse();
 });
 
+test("only repeated missing release files slow down automatic checks and manual checks stay immediate", async () => {
+  connect({ daemonUpdateStatus: async () => idle });
+  let now = originalNow();
+  Date.now = () => now;
+  let status = 404;
+  let reads = 0;
+  globalThis.fetch = (async () => {
+    reads++;
+    return new Response(status === 200 ? "1.3.0" : "", { status });
+  }) as typeof fetch;
+  const check = async (minutes: number, force = false) => {
+    now += minutes * 60_000;
+    await act(async () => { await checkDaemonRelease(force); });
+  };
+  await check(0, true);
+  expect(daemonVersion()?.error).toBeTrue();
+  await check(1);
+  expect(reads).toBe(2);
+  await check(14);
+  expect(reads).toBe(2);
+  await check(1);
+  expect(reads).toBe(3);
+  status = 503;
+  await check(0, true);
+  expect(reads).toBe(4);
+  status = 404;
+  await check(1);
+  await check(1);
+  expect(reads).toBe(6);
+  status = 200;
+  await check(0, true);
+  expect(reads).toBe(7);
+  expect(daemonVersion()?.latest).toBe("1.3.0");
+  expect(daemonVersion()?.error).toBeFalse();
+  await check(15);
+  expect(reads).toBe(7);
+  status = 404;
+  await check(0, true);
+  await check(1);
+  expect(reads).toBe(9);
+});
+
 test("visible pages check periodically and foreground resumes status reads without reconnecting", async () => {
   let statuses = 0;
   connect({ daemonUpdateStatus: async () => { statuses += 1; return { ...idle, phase: "downloading", target: "1.1.0", operation_id: "op_abcdefghijklmnop" }; } });
