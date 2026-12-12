@@ -60,10 +60,13 @@ export function captureTraceViewport(
 /** A fresh read after switching computers may no longer contain the old turn.
  * Only move away from the latest reply when the same turn is on screen. */
 export function restoreReadingPlace(stream: HTMLElement, place: ReadingPlace): boolean {
+  // Ordinals are page-relative. They distinguish repeats on the same screen,
+  // but cannot identify a repeated turn after a different slice was loaded.
   const matches = anchorNodes(stream).filter((node) =>
-    readingAnchorId(node.dataset.traceAnchor || "") === place.anchorId &&
-    (place.ordinal === undefined || Number(node.dataset.traceOrdinal) === place.ordinal));
+    readingAnchorId(node.dataset.traceAnchor || "") === place.anchorId);
   if (matches.length !== 1) return false;
+  const { traceOrdinal, traceOrdinalEnd } = matches[0].dataset;
+  if (place.ordinal || Number(traceOrdinal) > 0 || Number(traceOrdinalEnd) > 0) return false;
   stream.scrollTop = bounded(stream.scrollTop + relativeTop(stream, matches[0]) - place.offset);
   return true;
 }

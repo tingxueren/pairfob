@@ -50,8 +50,11 @@ export function readingPlaces(): ReadingPlace[] {
   const places = new Map(returning);
   for (const { ownerKey, viewport } of entries.values()) {
     if (!ownerKey || !viewport) continue;
+    // While the reader decides whether to search older pages, the visible
+    // tail is a fallback. A second computer switch must not overwrite the mark.
+    if (viewport.follow && returning.has(ownerKey)) continue;
     places.delete(ownerKey);
-    if (!viewport.follow && viewport.anchor) {
+    if (!viewport.follow && viewport.anchor && !viewport.ordinal && !viewport.ordinalFromEnd) {
       const { anchor, offset, ordinal, unread } = viewport;
       places.set(ownerKey, { ownerKey, anchorId: readingAnchorId(anchor), offset, ordinal, unread });
     }
@@ -62,6 +65,10 @@ export function readingPlaces(): ReadingPlace[] {
 export function adoptReadingPlaces(places: readonly ReadingPlace[]): void {
   returning.clear();
   for (const place of places) returning.set(place.ownerKey, place);
+}
+
+export function pendingReadingPlace(ownerKey: string): Readonly<ReadingPlace> | undefined {
+  return returning.get(ownerKey);
 }
 
 export function takeReadingPlace(ownerKey: string): ReadingPlace | undefined {
@@ -138,10 +145,12 @@ export function cacheAgentTracePosture(paneId: string, ownerKey: string, posture
 /** Keep the transcript but not the reading place: the next visit starts at the latest turn. */
 export function forgetAgentTraceViewport(paneId: string): void {
   const entry = entries.get(paneId);
+  if (entry?.ownerKey) returning.delete(entry.ownerKey);
   if (entry) delete entry.viewport;
 }
 
 export function forgetAgentTrace(paneId: string): void {
+  forgetAgentTraceViewport(paneId);
   entries.delete(paneId);
   if (details.delete(paneId)) detailRevision += 1;
 }

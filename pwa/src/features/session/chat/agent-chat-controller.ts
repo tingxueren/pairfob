@@ -13,7 +13,6 @@ import {
   setTraceBusy,
   setTraceLoadState,
   setTraceUnread,
-  type ChatRecord,
 } from "./trace-store";
 import { composeDraft, composeFocused, composeIME, setComposeDraft } from "../compose-store";
 import { fitComposeHeight } from "../compose-size";
@@ -32,17 +31,18 @@ import { appRoot } from "../../../app/dom-root";
 import { haptic } from "../../../lib/dom";
 import { canPromptAgent } from "../../../lib/dashboard";
 import { t } from "../../../lib/i18n";
-import { firstTurnNeedsUser, isTurnHead, mergeAgentTraceSegments, submittedText } from "../../../lib/agent-trace-view";
+import { firstTurnNeedsUser } from "../../../lib/agent-trace-view";
 import {
   agentTraceDetailRevision,
   cacheAgentTrace,
   cachedAgentTrace,
   cacheAgentTracePosture,
   cacheAgentTraceViewport,
-  takeReadingPlace,
   type AgentTraceViewport,
 } from "../../../lib/agent-trace-cache";
-import { isTraceMarker, type AgentTraceItem, type AgentTracePage } from "../../../lib/operations";
+import type { AgentTraceItem } from "../../../lib/operations";
+import { applyTracePage, visibleItems } from "./trace-pages";
+export { visibleItems } from "./trace-pages";
 import { ProtocolError } from "../../../lib/protocol/errors";
 import { messageOf } from "../../../lib/notices";
 import { track } from "../../../lib/telemetry";
@@ -61,13 +61,10 @@ import { leaveFullTerminal } from "../full-terminal/full-terminal";
 import { sessionMayTakeFocus } from "../focus";
 import { agentEmptySpec, agentStreamSignature, type AgentEmptySpec } from "./model";
 import { publishAgentChatUI } from "./agent-chat-ui";
-import { captureTraceViewport, restoreReadingPlace, restoreTraceViewport } from "./viewport";
+import { captureTraceViewport, restoreTraceViewport } from "./viewport";
+import { dismissReadingReturn, findReadingPlace, restoreReturnedPage } from "./reading-return";
 import { composeBlock } from "../compose-connection";
 import { glideToTail, glidingToTail, pinTail, pinnedTail } from "./tail-glide";
-
-function fingerprint(items: readonly AgentTraceItem[]): string {
-  return JSON.stringify(items);
-}
 
 export function streamEl(): HTMLElement | null {
   return appRoot().querySelector(".agent-stream");
@@ -100,67 +97,6 @@ export function streamSig(items: AgentTraceItem[], working: boolean): string {
     chatSnapshot().agentTraceTruncated,
     agentTraceDetailRevision(),
   );
-}
-
-function applyTracePage(page: AgentTracePage, older: boolean): boolean {
-  if (older) {
-    if (!page.items.length) {
-      const changed = chatSnapshot().agentTraceNext !== page.nextCursor;
-      if (changed) applyTrace({ agentTraceNext: page.nextCursor });
-      return changed;
-    }
-    const tailWasWholeView = chatSnapshot().agentTraceItems.length === chatSnapshot().agentTraceTail;
-    const merged = mergeAgentTraceSegments(page.items, chatSnapshot().agentTraceItems);
-    const patch: Partial<ChatRecord> = {
-      agentTraceItems: merged.items,
-      agentTraceNext: page.nextCursor,
-      agentTraceOlder: chatSnapshot().agentTraceOlder + 1,
-    };
-    if (tailWasWholeView) patch.agentTraceTail = Math.max(0, chatSnapshot().agentTraceTail - merged.overlap);
-    applyTrace(patch);
-    absorbPending(chatSnapshot().agentTraceItems);
-    return true;
-  }
-  const sig = fingerprint(page.items);
-  const current = chatSnapshot();
-  // A terminal page is the complete authoritative history. In particular, a
-  // branch/reset must not retain an older prefix loaded for the prior history.
-  if (page.nextCursor === null) {
-    // Identical history writes nothing: a poll that found the transcript as it
-    // already stands must not publish a render of it.
-    const changed = fingerprint(current.agentTraceItems) !== sig || current.agentTraceNext !== null;
-    if (changed) {
-      applyTrace({
-        agentTraceItems: [...page.items],
-        agentTraceTail: page.items.length,
-        agentTraceSig: sig,
-        agentTraceNext: null,
-      });
-    }
-    absorbPending(page.items);
-    return changed;
-  }
-  if (sig === current.agentTraceSig) {
-    const changed = current.agentTraceItems.length === current.agentTraceTail && current.agentTraceNext !== page.nextCursor;
-    if (changed) applyTrace({ agentTraceNext: page.nextCursor });
-    absorbPending(page.items);
-    return changed;
-  }
-  const kept = Math.max(0, current.agentTraceItems.length - current.agentTraceTail);
-  const priorTail = current.agentTraceItems.slice(kept);
-  const prefix = kept > 0 && traceSegmentsOverlap(priorTail, page.items)
-    ? current.agentTraceItems.slice(0, kept)
-    : [];
-  const merged = mergeAgentTraceSegments(prefix, page.items);
-  const patch: Partial<ChatRecord> = {
-    agentTraceItems: merged.items,
-    agentTraceTail: page.items.length - merged.overlap,
-    agentTraceSig: sig,
-  };
-  if (prefix.length === 0) patch.agentTraceNext = page.nextCursor;
-  applyTrace(patch);
-  absorbPending(chatSnapshot().agentTraceItems);
-  return true;
 }
 
 function rememberTrace(paneId: string, ownerKey = currentAgentTraceOwnerKey(), viewport?: AgentTraceViewport): void {
@@ -259,81 +195,28 @@ function syncAgentJump(): void { publishAgentChatUI(); }
  */
 export function jumpToLatest(): void {
   haptic(6);
+  dismissReadingReturn();
   followTrace();
   const stream = streamEl();
   if (stream) glideToTail(stream);
   syncAgentJump();
 }
 
+export async function resumeReading(): Promise<void> {
+  const stream = streamEl();
+  if (!stream) return;
+  const restored = await findReadingPlace(stream, async current => {
+    // A poll may be reading the tail without a visible spinner. Let it
+    // finish so the user's older-page request is not dropped by the lane.
+    if (traceLane && laneIsCurrent(traceLane)) await traceLane.promise;
+    if (current()) await refreshAgentTrace(true);
+  });
+  if (restored && streamEl() === stream) rememberAgentViewport(stream);
+}
+
 export function sizeChatCompose(field: HTMLTextAreaElement): void {
   fitComposeHeight(field);
   stickAgentStream();
-}
-
-function absorbPending(items: readonly AgentTraceItem[]): void {
-  const pending = submittedText(chatSnapshot().agentTracePending);
-  if (!pending) return;
-  const boundary = pendingBoundary(items);
-  if (items.slice(boundary).some((item) => isTurnHead(item) && submittedText(item.text || "") === pending)) {
-    const progress = chatSnapshot().promptProgress;
-    if (progress) applyTrace({ promptProgress: { ...progress, phase: "recorded" } });
-    clearPendingTurn();
-  }
-}
-
-/** Tool outputs and live text may grow in place without moving the event itself. */
-function sameTracePosition(before: AgentTraceItem, after: AgentTraceItem): boolean {
-  if (before.type !== after.type) return false;
-  if (before.type === "tool" && after.type === "tool") {
-    return before.name === after.name && before.input === after.input && before.text === after.text;
-  }
-  const left = before.text || "";
-  const right = after.text || "";
-  return left === right || ((before.type === "assistant" || before.type === "thinking") && right.startsWith(left));
-}
-
-function traceSegmentsOverlap(before: readonly AgentTraceItem[], after: readonly AgentTraceItem[]): boolean {
-  for (let left = 0; left < before.length; left += 1) {
-    for (let right = 0; right < after.length; right += 1) {
-      let count = 0;
-      let agentEvent = false;
-      let marker = false;
-      while (
-        left + count < before.length && right + count < after.length &&
-        sameTracePosition(before[left + count], after[right + count])
-      ) {
-        const item = before[left + count];
-        agentEvent ||= !isTurnHead(item) && !isTraceMarker(item.type);
-        marker ||= isTraceMarker(item.type);
-        count += 1;
-      }
-      // Repeated prompts and textless markers ("/compact" then a compaction)
-      // recur after a branch/reset. A matching agent event, or two adjacent
-      // prompts, prove continuity strongly enough to keep the loaded prefix.
-      if (agentEvent || (count >= 2 && !marker)) return true;
-    }
-  }
-  return false;
-}
-
-function pendingBoundary(items: readonly AgentTraceItem[]): number {
-  const baseline = chatSnapshot().agentTracePendingBase;
-  let index = 0;
-  while (index < baseline.length && index < items.length && sameTracePosition(baseline[index], items[index])) {
-    index += 1;
-  }
-  return index;
-}
-
-export function visibleItems(): AgentTraceItem[] {
-  const pending = chatSnapshot().agentTracePending.trim();
-  if (!pending) return [...chatSnapshot().agentTraceItems];
-  const boundary = pendingBoundary(chatSnapshot().agentTraceItems);
-  return [
-    ...chatSnapshot().agentTraceItems.slice(0, boundary),
-    { type: "user", text: pending, pending: true },
-    ...chatSnapshot().agentTraceItems.slice(boundary),
-  ];
 }
 
 /**
@@ -667,10 +550,7 @@ export function patchAgentChat(opts?: {
   if (!ownerIsCurrent(session, paneId) || currentViewIncarnation() !== incarnation) return true;
   const painted = streamEl();
   if (!painted || painted !== stream) return true;
-  const saved = chatSnapshot().agentTraceLoadState === "ready" && chatSnapshot().agentTraceItems.length
-    ? takeReadingPlace(currentAgentTraceOwnerKey()) : undefined;
-  if (saved && follow && !opts?.glide && restoreReadingPlace(painted, saved)) {
-    applyTrace({ agentTraceFollow: false, agentTraceUnread: saved.unread });
+  if (follow && !opts?.glide && restoreReturnedPage(painted, currentAgentTraceOwnerKey())) {
     if (!ownerIsCurrent(session, paneId) || currentViewIncarnation() !== incarnation || streamEl() !== painted) return false;
   } else if (follow) (opts?.glide ? glideToTail : pinTail)(painted);
   else if (!unchanged || opts?.older) {
@@ -743,6 +623,7 @@ export async function submitAgentPrompt(): Promise<PromptSubmission> {
   // A reader at the tail sees their prompt scroll in; one further up is taken to it at once.
   const wasAtTail = Boolean(stream && chatSnapshot().agentTraceFollow && atBottom(stream));
   batch(() => {
+    dismissReadingReturn();
     setComposeDraft("");
     setPendingTurn(text, chatSnapshot().agentTraceItems);
     applyTrace({ promptProgress: progress });

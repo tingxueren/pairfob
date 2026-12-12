@@ -5,6 +5,9 @@ import {
   cacheAgentTraceViewport,
   cachedAgentTrace,
   clearAgentTraceCache,
+  adoptReadingPlaces,
+  pendingReadingPlace,
+  readingPlaces,
   forgetAgentTraceViewport,
 } from "./agent-trace-cache";
 
@@ -33,6 +36,22 @@ test("owner-keyed viewport metadata is copied and rejected for a replacement occ
 test("legacy entries without viewport metadata remain readable", () => {
   cacheAgentTrace("p1", entry);
   expect(cachedAgentTrace("p1", "new-owner")?.items).toEqual(entry.items);
+});
+
+test("never promote a repeated anchor to a cross-computer reading position", () => {
+  for (const [ordinal, ordinalFromEnd] of [[0, 1], [1, 0]]) {
+    cacheAgentTrace("p1", { ...entry, ownerKey: "a", viewport: {
+      anchor: "repeated", offset: -6, ordinal, ordinalFromEnd, follow: false, unread: true, scrollTop: 10,
+    } });
+    expect(readingPlaces()).toEqual([]);
+  }
+});
+
+test("explicitly forgetting a pane also forgets a pending return", () => {
+  adoptReadingPlaces([{ ownerKey: "a", offset: -7, anchorId: 17, unread: true }]);
+  cacheAgentTrace("p1", { ...entry, ownerKey: "a" });
+  forgetAgentTraceViewport("p1");
+  expect(pendingReadingPlace("a")).toBeUndefined();
 });
 
 test("a posture update keeps the measured place and never invents one", () => {

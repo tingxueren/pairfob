@@ -29,6 +29,18 @@ test("a returning computer only restores a matching anchor after a fresh read", 
   expect(stream.scrollTop).toBe(170);
 });
 
+test("an ordinal cannot disambiguate a turn across different slices of history", () => {
+  const stream = document.querySelector<HTMLElement>("#stream")!;
+  const place = { ownerKey: "owner", anchorId: readingAnchorId("same"), ordinal: 0, offset: -20, unread: true };
+  stream.scrollTop = 90;
+  stream.innerHTML = '<div data-trace-anchor="same" data-trace-ordinal="0"></div><div data-trace-anchor="same" data-trace-ordinal="1"></div>';
+  expect(restoreReadingPlace(stream, place)).toBeFalse();
+  stream.lastElementChild!.remove();
+  stream.firstElementChild!.setAttribute("data-trace-ordinal-end", "1");
+  expect(restoreReadingPlace(stream, place)).toBeFalse();
+  expect(stream.scrollTop).toBe(90);
+});
+
 test("restores the first visible transcript anchor through a prepend", () => {
   const stream = document.querySelector<HTMLElement>("#stream")!;
   const [first, kept, last] = [...stream.querySelectorAll<HTMLElement>("[data-trace-anchor]")];

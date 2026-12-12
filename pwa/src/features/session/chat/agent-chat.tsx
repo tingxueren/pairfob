@@ -1,5 +1,5 @@
 import { PromptProgressView, usePromptProgressNote } from "./prompt-progress-view";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, History } from "lucide-react";
 import { isAgentChat, openPaneId } from "../session-store";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { followTrace, setTraceFollow } from "./trace-store";
@@ -11,8 +11,9 @@ import { capabilityEnabled } from "../../operations/capabilities-store";
 import { useStatusUnverifiable } from "../guided/session-chrome";
 import { openStepSheet } from "./step-sheet";
 import { chatTraceNote, copyAgentReply, currentAgentTraceOwnerKey, emptySpec, jumpToLatest, leaveAgentChat,
-  refreshAgentTrace, rememberAgentPosture, rememberAgentViewport, restoreAgentViewport, streamSig, visibleItems,
+  refreshAgentTrace, rememberAgentPosture, rememberAgentViewport, restoreAgentViewport, resumeReading, streamSig, visibleItems,
 } from "./agent-chat-controller";
+import { dismissReadingReturn } from "./reading-return";
 import { agentChatUIRevision, publishAgentChatUI, subscribeAgentChatUI } from "./agent-chat-ui";
 import type { SessionHandlers } from "../guided/view";
 import type { AgentTraceItem } from "../../../lib/operations";
@@ -50,6 +51,22 @@ function AgentChatChrome({ includeBack, handlers, follow }: { includeBack: boole
 }
 
 type AgentChatProps = { includeBack: boolean; handlers: SessionHandlers };
+
+function ReadingReturnBar() {
+  const { readingReturn, agentTraceBusy } = useChat();
+  if (!readingReturn || readingReturn.ownerKey !== currentAgentTraceOwnerKey()) return null;
+  const { phase } = readingReturn;
+  const label = phase === "more" ? t("chat.searchFurther") : phase === "retry" ? t("chat.retryPlace")
+    : phase === "loading" ? t("chat.findingPlace") : t("chat.resumeReading");
+  return <div className="agent-reading-return">
+    {phase === "missing" ? <span role="status">{t("chat.placeMissing")}</span> :
+      <Button className="agent-find-place" onClick={() => void resumeReading()}
+        disabled={phase === "loading" || agentTraceBusy}>
+        <History size={16} aria-hidden="true" /><span aria-live="polite">{label}</span>
+      </Button>}
+    <Button onClick={jumpToLatest}>{t("chat.stayLatest")}</Button>
+  </div>;
+}
 
 export function AgentChatPane(props: AgentChatProps) {
   return <AgentChatView key={sessionOwner().key} {...props} />;
@@ -164,24 +181,27 @@ function AgentChatView({ includeBack, handlers }: AgentChatProps) {
         signature={streamSig(items, working)} truncated={chat.agentTraceTruncated}
         onTerminal={openTerminal}
         onRetry={() => { if (!chat.agentTraceBusy) void refreshAgentTrace(); }}
-        onNeedOlder={() => { if (chat.agentTraceNext && !chat.agentTraceBusy) void refreshAgentTrace(true); }}
+        onNeedOlder={() => { if (chat.agentTraceNext && !chat.agentTraceBusy && !chat.readingReturn) void refreshAgentTrace(true); }}
         onFollow={(follow, element) => {
           // A glide to the tail passes through "not at the tail" on its way; the reader has not left.
           // A scroll that changes neither the follow nor the unread posture repaints nothing: the
           // event fires per frame, and the transcript cache already carries the place.
           if (follow || glidingToTail(element)) {
             if (followTrace()) publishAgentChatUI();
-          } else if (setTraceFollow(false)) {
-            publishAgentChatUI();
+          } else {
+            dismissReadingReturn();
+            if (setTraceFollow(false)) publishAgentChatUI();
           }
           rememberAgentViewport(element, paneId);
         }}
         onCopyReply={copyAgentReply} onOpenStep={openStep} onAnswered={answered} older={<Button className="btn btn-small agent-older" hidden={!chat.agentTraceNext}
           disabled={!chat.agentTraceNext || chat.agentTraceBusy} onClick={() => {
+            dismissReadingReturn();
             if (chat.agentTraceNext && !chat.agentTraceBusy) void refreshAgentTrace(true);
           }}>{chat.agentTraceBusy && chat.agentTraceNext ? t("chat.readingOlder") : t("hist.loadEarlier")}</Button>} />
       <Button className={jump.leaving ? "agent-jump term-jump-out" : "agent-jump"} hidden={!jump.mounted} inert={jump.leaving} onClick={jumpToLatest}><ArrowDown size={16} aria-hidden="true" />{jumpLabel.current}</Button>
     </div>
+    {chat.readingReturn && <ReadingReturnBar />}
     <PromptProgressView note={progress} pending={chat.agentTracePending} />
     <AgentCompose />
   </div>;

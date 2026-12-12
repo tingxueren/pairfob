@@ -22,6 +22,10 @@ export type PromptProgress = {
 };
 export type ChatRecord = {
   promptProgress: PromptProgress | null;
+  readingReturn: {
+    ownerKey: string;
+    phase: "offer" | "loading" | "more" | "retry" | "missing";
+  } | null;
   agentTraceItems: AgentTraceItem[];
   agentTraceNext: string | null;
   agentTraceBusy: boolean;
@@ -68,6 +72,7 @@ export function invalidateAgentTraceOwner(paneId: string, active = true): void {
 
 const chatDomain = createDomain<ChatRecord>("chat", {
   promptProgress: null,
+  readingReturn: null,
   agentTraceItems: [],
   agentTraceNext: null,
   agentTraceBusy: false,
@@ -206,6 +211,7 @@ export function clearPendingTurn(): void {
 
 function clearTraceRecord(record: ChatRecord): void {
   record.promptProgress = null;
+  record.readingReturn = null;
   record.agentTraceItems = [];
   record.agentTraceNext = null;
   record.agentTraceBusy = false;
