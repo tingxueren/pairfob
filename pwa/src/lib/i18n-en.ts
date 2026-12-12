@@ -426,6 +426,7 @@ export const en: { [K in keyof typeof zh]: string } = {
   "compose.sending": "Sending…",
   "compose.sendingAria": "Sending to the terminal",
   "compose.sendEnterAria": "Send to the terminal and press Enter",
+  "compose.finishIME": "Finish composing before sending",
   "compose.enterAria": "Send Enter to the terminal",
   "compose.stall": "Text is in, but the terminal did not show a checkable echo. Automatic Enter stopped so nothing is confirmed blindly. Look at the current screen.",
 

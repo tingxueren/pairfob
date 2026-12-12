@@ -234,34 +234,36 @@ describe("React full-terminal compose", () => {
     expect(input.value).toBe("");
   });
 
-  test("expanded pad Enter completes an IME even when blur emits no compositionend", async () => {
+  test("a lost compositionend cannot leave a pad or keyboard submission armed for the next edit", async () => {
     setKeysExpanded(false);
     const sent: Array<[string, boolean]> = [];
     await act(() => { paint((text, enter) => { sent.push([text, enter]); return true; }); });
     const input = app.querySelector("textarea") as HTMLTextAreaElement;
+    const form = app.querySelector("form")!;
     const view = app.ownerDocument.defaultView!;
+    const edit = (value: string, inputType: string) => act(() => {
+      input.value = value;
+      input.dispatchEvent(new view.InputEvent("input", { bubbles: true, isComposing: false, inputType }));
+    });
     act(() => { input.focus(); });
-    // The panel opens beside the field already focused, so the composition
-    // starts with both on screen, as it does when a mouse calls the keys up.
     act(() => { app.querySelector<HTMLButtonElement>(".dock-keys-btn")!.click(); });
     act(() => { input.dispatchEvent(new view.Event("compositionstart")); });
-    input.value = "屏幕回车";
-    act(() => { input.dispatchEvent(new view.Event("input")); });
-    await act(async () => {
-      (app.querySelector('[aria-label="Enter"]') as HTMLButtonElement).click();
-      // The pad Enter's submitter finishes the IME through queued microtasks; those
-      // must land before the IME oracles run.
-      await Promise.resolve();
-      await Promise.resolve();
-
-      expect(sent).toEqual([["屏幕回车", true]]);
-      expect(input.value).toBe("");
-      expect(composeIME()).toBeFalse();
-    });
-    // The same press blurs the composing field, which only schedules a 0ms compose
-    // blur timer that publishes composeFocused=false; settle that publication timer
-    // inside act afterwards so no store publish leaks outside act.
-    await act(async () => { await new Promise<void>((resolve) => window.setTimeout(resolve, 0)); });
+    edit("ni", "insertCompositionText");
+    await act(async () => { app.querySelector<HTMLButtonElement>('[aria-label="Enter"]')!.click(); });
+    expect(input.value).toBe("ni");
+    expect(composeIME()).toBeTrue();
+    expect(sent).toEqual([]);
+    act(() => { form.requestSubmit(); });
+    dispatchKey(input, "keydown", { key: "Enter", isComposing: true }, 229);
+    edit("你", "deleteByComposition");
+    expect(composeIME()).toBeTrue();
+    edit("你！", "insertText");
+    await act(async () => { await Promise.resolve(); });
+    expect(composeIME()).toBeFalse();
+    expect(composeDraft()).toBe("你！");
+    expect(sent).toEqual([]);
+    act(() => { form.requestSubmit(); });
+    expect(sent).toEqual([["你！", true]]);
   });
 
   test("unmount invalidates a queued IME submit", async () => {

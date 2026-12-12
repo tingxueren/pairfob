@@ -10,6 +10,7 @@ import {
   setComposeIME,
   setComposeLive,
 } from "../compose-store";
+import { committedEdit } from "../compose-ime";
 import { openPaneId } from "../session-store";
 import { setPaneComposeLive } from "../../settings/preferences-store";
 import { haptic } from "../../../lib/dom";
@@ -18,7 +19,7 @@ import { fitComposeHeight } from "../compose-size";
 import { preventComposeBlurUnlessIME } from "../compose-focus";
 import { returnAddsNewline, withQuickCommand, withSlashCommand } from "../compose-keys";
 import { withKeyboardModifiers } from "../keypad/keypad";
-import { acceptComposePaste, attachmentMessage, markSentAttachments, requestSend } from "../guided/send-gate";
+import { acceptComposePaste, attachmentMessage, markSentAttachments, requestSend, resetSendGate } from "../guided/send-gate";
 
 export type TerminalKeyboardControl = {
   toggle: () => void;
@@ -64,7 +65,7 @@ export type ComposeEnterPolicyAction = "pass" | "defer" | "submit" | "suppress";
 
 const padComposeSubmitters = new WeakMap<HTMLFormElement, () => void>();
 
-/** Explicit pad Enter with an IME composition fallback. */
+/** An on-screen Enter, distinct from the hardware keydown/keyup pair. */
 export function requestFullTerminalPadEnter(root: ParentNode): void {
   const form = root.querySelector<HTMLFormElement>(".full-terminal-compose-form");
   if (form) padComposeSubmitters.get(form)?.();
@@ -99,17 +100,14 @@ export function reduceComposeEnterPolicy(
   if (event.type === "keyup") {
     if (!event.enter) return { state: current, action: "pass" };
     return {
-      state: { ...current, suppressUntilEnterUp: false },
+      // A later compositionend cannot submit for an already released key.
+      state: { ...current, pendingSubmit: false, suppressUntilEnterUp: false },
       action: "pass",
     };
   }
   if (event.type === "submit") {
-    if (current.composing) {
-      return {
-        state: { ...current, pendingSubmit: true },
-        action: "defer",
-      };
-    }
+    // A tap on Send or pad Enter is never permission to submit a future edit.
+    if (current.composing) return { state: current, action: "suppress" };
     if (current.suppressUntilEnterUp) return { state: current, action: "suppress" };
     return { state: current, action: "submit" };
   }
@@ -261,7 +259,6 @@ export function bindFullTerminalCompose(
     composing: composeIME(),
   };
   let deferredSubmitQueued = false;
-  let explicitPadEnter = false;
 
   const publish = (): void => {
     const draft = composeDraft();
@@ -279,7 +276,7 @@ export function bindFullTerminalCompose(
     publish();
   };
   const submitMessage = (paths: readonly string[]): void => {
-    if (!alive || !deliverMessage(paths, send)) return;
+    if (!alive || composeIME() || !deliverMessage(paths, send)) return;
     field.value = composeDraft();
     sizeField(field);
     publish();
@@ -295,7 +292,7 @@ export function bindFullTerminalCompose(
     enterPolicy = result.state;
     return result.action;
   };
-  const deferSubmitUntilCompositionSettles = (releaseEnterGate = false): void => {
+  const deferSubmitUntilCompositionSettles = (): void => {
     if (deferredSubmitQueued) return;
     deferredSubmitQueued = true;
     // Firefox may deliver the final input immediately after compositionend,
@@ -306,13 +303,10 @@ export function bindFullTerminalCompose(
       deferredSubmitQueued = false;
       if (enterPolicy.composing) return;
       submit();
-      if (releaseEnterGate) transition({ type: "keyup", enter: true });
     });
   };
   const finishComposition = (): void => {
     if (!alive) return;
-    const releaseEnterGate = explicitPadEnter;
-    explicitPadEnter = false;
     // Publish IME completion and the fitted final text in ONE coherent write
     // (subscribers see both together, as compose does for its own field). A
     // subscriber can then retire this binding and replace the pane, so recheck
@@ -324,7 +318,7 @@ export function bindFullTerminalCompose(
     sizeField(field);
     publish();
     if (transition({ type: "compositionend" }) === "submit") {
-      deferSubmitUntilCompositionSettles(releaseEnterGate);
+      deferSubmitUntilCompositionSettles();
     }
   };
 
@@ -338,23 +332,30 @@ export function bindFullTerminalCompose(
     event.preventDefault();
     for (const key of mapped) options.sendKey(key);
   };
-  const onInput = (): void => {
+  const onInput = (event: Event): void => {
     if (enterPolicy.composing) {
-      setComposeDraft(field.value);
+      if (committedEdit(event)) {
+        // A lost compositionend can leave an old Enter held. A new ordinary
+        // edit belongs to a fresh draft and must never release that submit.
+        enterPolicy = INITIAL_COMPOSE_ENTER_POLICY;
+        finishComposition();
+        return;
+      }
       sizeField(field);
-      feedback?.({ draft: composeDraft() });
       return;
     }
     sync();
   };
   const onCompositionStart = (): void => {
-    setComposeIME(true);
     transition({ type: "compositionstart" });
+    setComposeIME(true);
+    resetSendGate();
   };
   const onFocus = (): void => {
     setComposeFocused(true);
   };
   const onBlur = (): void => {
+    transition({ type: "keyup", enter: true });
     blurTimer = window.setTimeout(() => {
       blurTimer = null;
       if (!alive) return;
@@ -379,7 +380,7 @@ export function bindFullTerminalCompose(
   };
   const onSubmit = (event: Event): void => {
     event.preventDefault();
-    if (!alive || deferredSubmitQueued) return;
+    if (!alive || deferredSubmitQueued || composeIME()) return;
     if (transition({ type: "submit" }) === "submit") submit();
   };
 
@@ -389,20 +390,7 @@ export function bindFullTerminalCompose(
   publish();
 
   padComposeSubmitters.set(form, () => {
-    if (!alive) return;
-    explicitPadEnter = true;
-    if (enterPolicy.composing) field.blur();
-    form.requestSubmit();
-    if (!enterPolicy.composing) {
-      explicitPadEnter = false;
-      return;
-    }
-    // Screen keys prevent their pointerdown default, so some IMEs never emit
-    // compositionend. Commit the textarea's current value instead of hanging.
-    queueMicrotask(() => {
-      if (!alive) return;
-      if (enterPolicy.composing && enterPolicy.pendingSubmit) finishComposition();
-    });
+    if (alive && !enterPolicy.composing && !composeIME()) form.requestSubmit();
   });
 
   field.addEventListener("beforeinput", onBeforeInput);
@@ -421,7 +409,6 @@ export function bindFullTerminalCompose(
     if (!alive) return;
     alive = false;
     deferredSubmitQueued = false;
-    explicitPadEnter = false;
     if (blurTimer !== null) window.clearTimeout(blurTimer);
     blurTimer = null;
     padComposeSubmitters.delete(form);
@@ -447,6 +434,7 @@ export function setFullTerminalInputMode(
   sendCompose: FullTerminalControlsOptions["sendCompose"],
   repaint: () => void,
 ): void {
+  if (composeIME()) return;
   if (composeLive() === live) {
     repaint();
     return;

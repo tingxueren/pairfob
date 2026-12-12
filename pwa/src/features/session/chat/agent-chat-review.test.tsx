@@ -257,6 +257,41 @@ test("a retired trace request cannot overwrite the new pane or release its activ
   expect(appRoot().textContent).toContain("Current reply");
 });
 
+test("an active IME protects the empty working dock from a stop, including blur before click", async () => {
+  const { applyRuntimeIdentity, runtimeIdentity } = await import("../../connection/runtime-store");
+  const { networkOnline, setNetworkOnline } = await import("../../connection/connection-store");
+  const runtime = runtimeIdentity(), online = networkOnline();
+  try {
+    setNetworkOnline(true);
+    applyRuntimeIdentity({ herdHost: runtime.herdHost, runtimeKind: "herdr" });
+    const calls: string[] = [];
+    setSession({ sendKeys: async () => calls.push("esc"), promptAgent: async () => calls.push("prompt") });
+    replaceAgentsFromSnapshot(catalog(["p1"], { p1: "working" }));
+    act(mount);
+    const input = field();
+    const action = () => appRoot().querySelector<HTMLButtonElement>(".agent-compose .send-btn")!;
+    expect(action().dataset.sendKind).toBe("stop");
+    act(() => {
+      emit(input, "compositionstart");
+      input.value = "ni";
+      emit(input, "input");
+    });
+    expect(action().disabled).toBeTrue();
+    expect(action().dataset.sendKind).toBe("send");
+    act(() => { action().dispatchEvent(new happy.Event("pointerdown", { bubbles: true }) as unknown as Event); });
+    act(() => { input.value = "你"; emit(input, "compositionend"); });
+    act(() => { action().click(); });
+    await drain();
+    expect(calls).toEqual([]);
+    expect(composeDraft()).toBe("你");
+  } finally {
+    act(() => {
+      applyRuntimeIdentity(runtime);
+      setNetworkOnline(online);
+    });
+  }
+});
+
 test("an interrupted IME cannot submit a stale prefix and recovers on the next committed edit", async () => {
   const submitted: string[] = [];
   setSession({ promptAgent: async (input: { text: string }) => {

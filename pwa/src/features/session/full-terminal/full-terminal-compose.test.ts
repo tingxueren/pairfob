@@ -238,6 +238,24 @@ describe("complete-terminal compose input", () => {
     expect(composeDraft()).toBe("");
   });
 
+  test("a late candidate after key release or blur is never sent by the old Enter", async () => {
+    const sent: string[] = [];
+    const root = render((text) => { sent.push(text); return true; });
+    const input = root.querySelector("textarea")!;
+    for (const release of ["keyup", "blur"]) {
+      fire(input, "compositionstart");
+      input.value = "ni";
+      dispatchKey(input, "keydown", { key: "Enter", isComposing: true }, 229);
+      if (release === "keyup") dispatchKey(input, "keyup", { key: "Enter" });
+      else fire(input, "blur");
+      input.value = "你";
+      fire(input, "compositionend");
+      await act(async () => { await Promise.resolve(); });
+      expect(sent).toEqual([]);
+      expect(composeDraft()).toBe("你");
+    }
+  });
+
   test("submits WebKit-style Enter when compositionend precedes keydown", () => {
     const sent: Array<[string, boolean]> = [];
     const root = render((text, enter) => {
@@ -296,7 +314,7 @@ describe("complete-terminal compose input", () => {
     expect(sent).toEqual([["confirm", true]]);
   });
 
-  test("expanded pad Enter completes an IME even when blur emits no compositionend", async () => {
+  test("pad Enter preserves a candidate until the user submits committed text", async () => {
     const sent: Array<[string, boolean]> = [];
     const root = render((text, enter) => {
       sent.push([text, enter]);
@@ -308,24 +326,21 @@ describe("complete-terminal compose input", () => {
     // starts with both on screen, as it does when a mouse calls the keys up.
     act(() => { (root.querySelector(".dock-keys-btn") as HTMLButtonElement).click(); });
     fire(input, "compositionstart");
-    input.value = "屏幕回车";
+    input.value = "ping";
     fire(input, "input");
-
-    await act(async () => {
-      (root.querySelector('[aria-label="Enter"]') as HTMLButtonElement).click();
-      // The pad Enter's submitter finishes the IME through queued microtasks; those
-      // must land before the IME oracles run.
-      await Promise.resolve();
-      await Promise.resolve();
-
-      expect(sent).toEqual([["屏幕回车", true]]);
-      expect(input.value).toBe("");
-      expect(composeIME()).toBeFalse();
-    });
-    // The same press blurs the composing field, which only schedules a 0ms compose
-    // blur timer that publishes composeFocused=false; settle that publication timer
-    // inside act afterwards so no store publish leaks outside act.
-    await act(async () => { await new Promise<void>((resolve) => window.setTimeout(resolve, 0)); });
+    const enter = root.querySelector('[aria-label="Enter"]') as HTMLButtonElement;
+    await act(async () => { enter.click(); });
+    expect(sent).toEqual([]);
+    expect(input.value).toBe("ping");
+    expect(composeIME()).toBeTrue();
+    input.value = "屏幕回车";
+    fire(input, "compositionend");
+    await act(async () => { await Promise.resolve(); });
+    expect(sent).toEqual([]);
+    act(() => { enter.click(); });
+    expect(sent).toEqual([["屏幕回车", true]]);
+    expect(input.value).toBe("");
+    expect(composeIME()).toBeFalse();
   });
 
   test("expanded command chips fill compose mode and stream in live mode", () => {

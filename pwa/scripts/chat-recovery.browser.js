@@ -16,7 +16,12 @@
     f.dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", isComposing: false, bubbles: true }));
   });
   await settle();
-  await press(send);
+  assert(await send.isDisabled(), "send/stop must be disabled while composing");
+  const box = await send.boundingBox();
+  assert(box, "missing compose action");
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  if (touch) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
   await settle();
   const prompts = () => page.evaluate(() => window.qa.calls.filter(c => c.method === "promptAgent").map(c => c.args[0].text));
   assert(!(await prompts()).length, "sent a stale draft during composition");

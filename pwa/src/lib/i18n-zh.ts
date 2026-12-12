@@ -429,6 +429,7 @@ export const zh = {
   "compose.sending": "发送中…",
   "compose.sendingAria": "正在发送到终端",
   "compose.sendEnterAria": "发送到终端并按 Enter",
+  "compose.finishIME": "请先确认候选字再发送",
   "compose.enterAria": "向终端发送 Enter",
   "compose.stall": "文字已输入，但终端长时间没有显示可核验的回显。为避免误操作，已停止自动按 Enter；请先查看当前画面。",
 

@@ -1,4 +1,5 @@
 import { openPaneId } from "../session-store";
+import { composeIME } from "../compose-store";
 
 /**
  * Attachments ride with the message (session page v2): the gate between a send
@@ -114,6 +115,7 @@ function uploadsSettled(): void {
  * promise when it ran immediately.
  */
 export function requestSend(run: SendRun, state: GateAttachments = port.state()): void | Promise<void> {
+  if (composeIME()) return;
   const paneId = openPaneId();
   issue = null;
   if (state.pending > 0) {
@@ -151,6 +153,7 @@ export function retrySendIssue(): void {
 
 /** 不带它发送: drop the blocked items and send the rest. */
 export function sendWithoutBlocked(): void | Promise<void> {
+  if (composeIME()) return;
   const pending = issue;
   issue = null;
   publish();

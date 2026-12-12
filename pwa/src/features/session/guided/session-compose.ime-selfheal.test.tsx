@@ -137,6 +137,32 @@ async function live(): Promise<HTMLTextAreaElement> {
   return appRoot().querySelector<HTMLTextAreaElement>(".dock-form textarea")!;
 }
 
+test("a batch candidate blocks form, pad, live-mode transfer and a pending attachment send", async () => {
+  const { requestSend, sendGateSnapshot } = await import("./send-gate");
+  const { sendPad, setComposeLive: switchMode } = await import("./compose");
+  const f = paint();
+  f.value = "prefix ";
+  fire(f, "input", { inputType: "insertText", isComposing: false });
+  act(() => { void requestSend(() => { wire.push("attachment"); }, { readyPaths: [], pending: 1, blocked: 0 }); });
+  expect(sendGateSnapshot().waiting).toBeTrue();
+  fire(f, "compositionstart");
+  f.value = "prefix ni";
+  fire(f, "input", { inputType: "insertCompositionText", isComposing: false });
+  await act(async () => { f.form!.requestSubmit(); await sendPad("enter"); await switchMode(true); });
+  await settle();
+  expect(sendGateSnapshot().waiting).toBeFalse();
+  expect(composeLive()).toBeFalse();
+  expect(composeIME()).toBeTrue();
+  expect(f.value).toBe("prefix ni");
+  expect(composeDraft()).toBe("prefix ");
+  expect(wire).toEqual([]);
+  f.value = "prefix 你！";
+  fire(f, "input", { inputType: "insertText", isComposing: false });
+  expect(composeIME()).toBeFalse();
+  expect(composeDraft()).toBe("prefix 你！");
+  expect(wire).toEqual([]);
+});
+
 test("a lost compositionend: the next non-composing input sends the text once and clears the field", async () => {
   const f = await live();
   fire(f, "compositionstart");

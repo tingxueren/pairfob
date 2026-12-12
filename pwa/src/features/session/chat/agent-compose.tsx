@@ -8,6 +8,7 @@ import {
   setComposeFocused,
   setComposeIME,
 } from "../compose-store";
+import { committedEdit } from "../compose-ime";
 import { liveSession } from "../../computers/catalog-store";
 import { openPaneId } from "../session-store";
 import { useAgentCard, useChatField, useComposeDraft, useComposeFocused, usePaneId } from "../hooks";
@@ -208,16 +209,13 @@ export function AgentCompose() {
         syncDraft();
         return;
       }
-      // Some iOS keyboards omit compositionend. Only a subsequent ordinary
-      // edit confirms it ended. Interim pinyin can report isComposing=false.
-      if ("isComposing" in event && event.isComposing === false &&
-          "inputType" in event && typeof event.inputType === "string" &&
-          event.inputType && event.inputType !== "insertCompositionText" &&
-          event.inputType !== "deleteCompositionText" && event.inputType !== "deleteByComposition") {
-        syncDraft(true);
-      } else sizeField(field);
+      if (committedEdit(event)) syncDraft(true);
+      else sizeField(field);
     }, { signal });
-    field.addEventListener("compositionstart", () => { setComposeIME(true); }, { signal });
+    field.addEventListener("compositionstart", () => {
+      setComposeIME(true);
+      resetSendGate();
+    }, { signal });
     field.addEventListener("compositionend", () => syncDraft(true), { signal });
     field.addEventListener("focus", () => { setComposeFocused(true); }, { signal });
     field.addEventListener("blur", () => { setComposeFocused(false); }, { signal });

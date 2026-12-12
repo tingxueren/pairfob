@@ -12,6 +12,7 @@ import {
   setComposeIME,
   setComposeLive as writeComposeLive,
 } from "../compose-store";
+import { committedEdit } from "../compose-ime";
 import { markPaneSubmitted } from "../../dashboard/catalog-store";
 import { clearNotice, clearNoticeForScope, captureNoticeScope, noticeScopeIsCurrent, showError } from "../../../app/notices-store";
 import { setPaneComposeLive } from "../../settings/preferences-store";
@@ -40,7 +41,7 @@ import { fitComposeHeight } from "../compose-size";
 import { hardwareLiveKey } from "../keypad/hardware-keys";
 import { withKeyboardModifiers } from "../keypad/keypad";
 import { returnAddsNewline, withQuickCommand, withSlashCommand, fieldKeepsControlChord } from "../compose-keys";
-import { acceptComposePaste, attachmentMessage, markSentAttachments, requestSend } from "./send-gate";
+import { acceptComposePaste, attachmentMessage, markSentAttachments, requestSend, resetSendGate } from "./send-gate";
 
 const SPECIAL_KEYS: Record<string, string> = {
   Enter: "enter",
@@ -322,6 +323,7 @@ export function syncComposeMode(): void {
 }
 
 export async function setComposeLive(on: boolean): Promise<void> {
+  if (composeIME()) return;
   if (composeLive() === on) {
     syncComposeMode();
     return;
@@ -364,6 +366,7 @@ function clearComposeDraft(): void {
 
 /** Soft keyboards have no Shift+Enter, so newlines need their own affordance. */
 export function insertNewline(): void {
+  if (composeIME()) return;
   if (composeLive()) {
     submitLiveEnter();
     return;
@@ -513,6 +516,7 @@ function submitLiveEnter(): void {
  * send wait (see send-gate); an empty message is a deliberate bare Enter.
  */
 export async function submitTyped(allowBareEnter = false): Promise<void> {
+  if (composeIME()) return;
   await requestSend((paths) => submitMessage(paths, allowBareEnter));
 }
 
@@ -528,7 +532,7 @@ async function submitMessage(paths: readonly string[], allowBareEnter: boolean):
     if (composeLive()) return;
   }
   const session = liveSession();
-  if (!session || !openPaneId() || submitBusy) return;
+  if (!session || !openPaneId() || submitBusy || composeIME()) return;
   const paneId = openPaneId();
   const draft = composeDraft();
   const text = attachmentMessage(draft, paths);
@@ -701,26 +705,18 @@ export function bindTermField(input: HTMLTextAreaElement): () => void {
     for (const key of mapped) queueKey(key, input);
   };
   const onInput = (event: Event) => {
-    if (composeLive()) {
-      // Self-heal for input methods that fire compositionstart without the
-      // matching compositionend (observed with third-party iOS keyboards):
-      // the input event's isComposing reflects the browser's own composition
-      // state, so a non-composing input while our flag is still set means the
-      // end event was lost — resync instead of buffering forever. Composition
-      // text itself never self-heals: some IMEs report it with isComposing
-      // false, and sending it would leak partial pinyin into the PTY.
-      if (
-        composeIME() &&
-        "isComposing" in event && event.isComposing === false &&
-        (event as InputEvent).inputType !== "insertCompositionText"
-      ) {
-        setComposeIME(false);
-      }
-      if (composeIME()) {
-        setComposeDraft(input.value);
-        sizeCompose(input);
+    if (composeIME()) {
+      if (committedEdit(event)) {
+        onCompositionEnd();
         return;
       }
+      // A live field may be parked on a pane switch. Batch candidates stay
+      // only in the textarea until committed, just like the agent field.
+      if (composeLive()) setComposeDraft(input.value);
+      sizeCompose(input);
+      return;
+    }
+    if (composeLive()) {
       takeLiveField(input);
       return;
     }
@@ -731,6 +727,7 @@ export function bindTermField(input: HTMLTextAreaElement): () => void {
   };
   const onCompositionStart = () => {
     setComposeIME(true);
+    resetSendGate();
   };
   const onCompositionEnd = () => {
     const session = liveSession();

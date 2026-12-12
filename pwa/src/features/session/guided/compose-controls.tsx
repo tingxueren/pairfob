@@ -6,6 +6,7 @@ import { Button, Spinner, Swap } from "../../../shared/ui/primitives";
 import { useConnectionContact, useRuntime } from "../../connection/hooks";
 import { canInterruptAgent } from "../../connection/runtime-status";
 import { useAgentCard } from "../hooks";
+import { composeIME, composeStore } from "../compose-store";
 import {
   acceptPastedFiles,
   dropBlockedAttachments,
@@ -188,17 +189,19 @@ function useSendPointer(ref: RefObject<HTMLButtonElement | null>, onLongPress: (
     const clear = () => { window.clearTimeout(timer); timer = 0; };
     const down = (event: Event) => {
       preventComposeBlurUnlessIME(event);
-      fired = false;
+      // Blur may commit an IME between the press and the synthesized click.
+      // Consume that gesture even if the button becomes enabled meanwhile.
+      fired = composeIME();
       clear();
-      if (!longPress.current) return;
+      if (fired || !longPress.current) return;
       timer = window.setTimeout(() => {
         timer = 0;
         fired = true;
-        longPress.current?.();
+        if (!composeIME()) longPress.current?.();
       }, LONG_PRESS_MS);
     };
     const click = (event: Event) => {
-      if (!fired) return;
+      if (!fired && !composeIME()) return;
       fired = false;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -341,9 +344,13 @@ function sendContent(kind: SendKind, percent: number, compact: boolean): { label
  * (`Swap`, which is still when the same kind is drawn again) and the width
  * eases (`useEasedWidth`).
  */
-export function SendButton({ kind, percent, className, onSend, submitsForm = false, stopTarget, longPressStops, disabled = false, compact = false }: SendButtonProps) {
+export function SendButton({ kind: requested, percent, className, onSend, submitsForm = false, stopTarget, longPressStops, disabled = false, compact = false }: SendButtonProps) {
+  const composing = useSyncExternalStore(composeStore.subscribe, composeIME, composeIME);
+  // A working agent with an empty pre-composition draft would show Stop
+  // exactly where the reader is aiming to send their first character.
+  const kind = composing ? "send" : requested;
   const ref = useRef<HTMLButtonElement>(null);
-  useSendPointer(ref, longPressStops && kind === "send" && stopTarget ? () => startStop(stopTarget) : undefined);
+  useSendPointer(ref, !composing && !disabled && longPressStops && kind === "send" && stopTarget ? () => startStop(stopTarget) : undefined);
   useEasedWidth(ref, kind);
   const { label, aria } = sendContent(kind, percent, compact);
   // A stop still arming keeps its look (no grey flash) and only ignores taps.
@@ -364,10 +371,10 @@ export function SendButton({ kind, percent, className, onSend, submitsForm = fal
     type={submits ? "submit" : "button"}
     className={`${className} send-kind-${kind}`}
     data-send-kind={kind}
-    disabled={disabled || inert}
+    disabled={disabled || inert || composing}
     aria-busy={inert || kind === "wait" ? "true" : undefined}
     aria-disabled={armed ? undefined : true}
-    aria-label={aria}
+    aria-label={composing ? t("compose.finishIME") : aria}
     onClick={submits ? undefined : (event) => {
       // The click re-renders this button (cancelling a wait turns it back into a
       // submit button) before the browser runs its default action; without this
