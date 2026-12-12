@@ -55,12 +55,20 @@
     });
     assert(Object.values(status).every(Boolean), stage + " " + JSON.stringify(status));
   };
-  const baseline = (await resizes()).length;
+  const initial = await resizes();
+  const baseline = initial.length;
+  const [columns, rows] = initial.at(-1);
+  const waitForGrid = (count, restored) => page.waitForFunction(({ count, restored, columns, rows }) => {
+    const changes = window.qa.calls.filter(c => c.method === "terminalResize");
+    const last = changes.at(-1)?.args;
+    return changes.length > count && last[2] === columns && (restored ? last[3] === rows : last[3] < rows);
+  }, { count, restored, columns, rows }, { timeout: 4500 });
   const short = sideways ? 209 : Math.round(height * 0.55);
   if (touch) {
     for (const value of [height - 40, short + 48, short]) await viewport(value);
+    await waitForGrid(baseline, false);
     await pause();
-    assert((await resizes()).length <= baseline + 1, "repeated remote resize during keyboard animation");
+    assert((await resizes()).length === baseline + 1, "expected exactly one terminal resize on keyboard open");
   }
   await check("one line");
   const afterKeyboard = (await resizes()).length;
@@ -87,15 +95,22 @@
     await check("resumed editing");
   }
   assert((await resizes()).length === afterKeyboard, "attachment resized the computer");
-  if (touch) await viewport(height);
+  if (touch) {
+    await viewport(height);
+    // Wait for the initial grid, not just a timer. A late keyboard close
+    // must not be misattributed to the next tap on the keypad.
+    await waitForGrid(afterKeyboard, true);
+  }
   await pause();
   await check("restored viewport");
   const restored = (await resizes()).length;
+  assert(restored === afterKeyboard + Number(touch), "unexpected terminal resize count on keyboard close");
   await press(dock.locator(".dock-keys-btn"));
   await dock.locator(".pad-panel").waitFor();
   await pause();
   await check("keypad");
-  assert((await resizes()).length === restored, "keypad resized the computer");
+  const final = await resizes();
+  assert(final.length === restored, "keypad resized the computer " + JSON.stringify(final));
   assert(await field.inputValue() === draft, "lost the draft");
   assert(!await page.evaluate(() => window.qa.calls.some(c => c.method === "terminalInput")), "unexpected terminal write");
   return { short, resizes: await resizes() };
