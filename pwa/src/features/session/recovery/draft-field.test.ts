@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { resetBoardTestDOM } from "../../../../test-support/dom";
+import { expectDifferentNode } from "../../../../test-support/node-identity";
 import { setScreen } from "../../../app/navigation-store";
 import type { LiveSession, PairResult } from "../../../lib/protocol/client";
 import { attachLiveSession, setCredential } from "../../computers/catalog-store";
@@ -167,7 +168,7 @@ test("a preview is local; only explicit insertion fills the field, without an in
   await tick();
   expect(input.value).toBe("saved words");
   expect(composeDraft()).toBe("saved words");
-  expect(document.activeElement).not.toBe(input);
+  expectDifferentNode(document.activeElement, input);
   expect(edits).toEqual([]);
 });
 

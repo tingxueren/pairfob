@@ -10,17 +10,20 @@ export type DraftTarget = {
   daemonId: string;
   epoch: number;
   address: Promise<DraftAddress>;
+  saveBy: number;
 };
 
 export function targetFor(owner: RecoveryOwner, mode: ComposeInputMode, generation: string): DraftTarget {
   const scope = JSON.stringify([generation, owner.identity, mode]);
   const address = draftAddress(scope, owner.daemonId, generation);
   void address.catch(() => draftFailure(generation));
-  return { scope, generation, address, daemonId: owner.daemonId, epoch: draftEpoch(owner.daemonId) };
+  return { scope, generation, address, daemonId: owner.daemonId, epoch: draftEpoch(owner.daemonId), saveBy: 0 };
 }
 
-type Job = { flush(): void; cancel(): void };
+type Job = { target: DraftTarget; text: string; flush(): void; cancel(): void };
 const pending = new Map<string, Job>();
+const QUIET_MS = 200;
+const MAX_INTERVAL_MS = 600;
 
 export function targetEnabled(target: DraftTarget): boolean {
   return activeDraftGeneration() === target.generation && target.generation === configuredGeneration()
@@ -31,7 +34,11 @@ export function targetEnabled(target: DraftTarget): boolean {
  * A clear after Send never waits for the typing debounce. */
 export function queueDraft(target: DraftTarget, text: string): void {
   const { scope } = target;
-  pending.get(scope)?.cancel();
+  const prior = pending.get(scope);
+  // Some keyboards publish the same committed value at compositionend
+  // and input. The second event must not cancel the first write.
+  if (prior?.target === target && prior.text === text) return;
+  prior?.cancel();
   let started = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const current = () => pending.get(scope) === job && targetEnabled(target);
@@ -48,10 +55,12 @@ export function queueDraft(target: DraftTarget, text: string): void {
     }
   };
   const job: Job = {
+    target, text,
     flush() {
       if (started) return;
       started = true;
       clearTimeout(timer);
+      target.saveBy = text ? performance.now() + MAX_INTERVAL_MS : 0;
       void write();
     },
     cancel() {
@@ -60,7 +69,10 @@ export function queueDraft(target: DraftTarget, text: string): void {
     },
   };
   pending.set(scope, job);
-  if (text) timer = setTimeout(job.flush, 200);
+  // Start the first committed edit immediately. Coalesce a typing burst,
+  // but continuous typing must never postpone every save until pagehide.
+  const remaining = target.saveBy - performance.now();
+  if (text && remaining > 0) timer = setTimeout(job.flush, Math.min(QUIET_MS, remaining));
   else job.flush();
 }
 

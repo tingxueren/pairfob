@@ -69,6 +69,19 @@ test("a new process offers the matching pane only after a fresh snapshot, and ne
   expect(readBookmark()).toBeNull();
 });
 
+test("the invitation tracks loss of conversation history even on the same terminal", async () => {
+  seed();
+  unbind = bindPaneReturn();
+  noteFreshCatalog(live);
+  await waitFor(() => !!returnOffer(), "offer before history changes");
+  const prior = returnOffer()!;
+  expect(prior.owner.agentConfirmed).toBeTrue();
+  panes({ history_available: false });
+  expect(returnOffer()?.owner.agentConfirmed).toBeFalse();
+  expect(takeReturnOffer(prior)).toBeNull();
+  expect(takeReturnOffer(returnOffer()!)).toBe(paneId);
+});
+
 test("a bookmarked pane survives page destruction but going back removes the invitation", async () => {
   unbind = bindPaneReturn();
   noteFreshCatalog(live);

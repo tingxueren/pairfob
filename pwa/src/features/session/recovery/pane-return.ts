@@ -35,7 +35,8 @@ function publish(next: ReturnOffer | null): void {
 export function takeReturnOffer(item: ReturnOffer): string | null {
   if (offer !== item || currentScreen() !== "home" || notificationTarget() || pairingFragment()) return null;
   const current = recoveryOwner(item.owner.paneId);
-  if (current?.identity !== item.owner.identity || !sameBookmark(item.saved, readBookmark())) {
+  if (current?.identity !== item.owner.identity || current.agentConfirmed !== item.owner.agentConfirmed
+    || !sameBookmark(item.saved, readBookmark())) {
     item.dismiss();
     return null;
   }
@@ -105,14 +106,18 @@ export function bindPaneReturn(): () => void {
       dismiss();
       return;
     }
-    if (checking === owner.identity) return;
+    if (checking === owner.identity) {
+      if (offer && offer.owner.agentConfirmed !== owner.agentConfirmed) publish({ ...offer, owner });
+      return;
+    }
     checking = owner.identity;
     publish(null);
     void identityDigest(owner.identity).then(digest => {
       if (pending !== saved || checking !== owner.identity) return;
       if (digest !== pending.digest || !sameBookmark(pending, readBookmark())) return dismiss();
-      if (recoveryOwner(pending.paneId)?.identity !== owner.identity || currentScreen() !== "home") return;
-      publish({ owner, saved: pending, dismiss });
+      const current = recoveryOwner(pending.paneId);
+      if (current?.identity !== owner.identity || currentScreen() !== "home") return;
+      publish({ owner: current, saved: pending, dismiss });
     }).catch(() => { if (saved === pending) dismiss(); });
   };
 
