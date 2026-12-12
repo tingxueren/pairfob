@@ -51,6 +51,39 @@ async function connected() {
 const sockets = () => SessionSocket.instances;
 const logged = (entry: string) => SessionSocket.log.indexOf(entry);
 
+test("repeated short app switches verify once per return and reuse one encrypted session", async () => {
+  const f = await connected();
+  for (let turn = 0; turn < 5; turn++) {
+    away(500);
+    await until(() => f.live.isConnected());
+    const requests = f.first.requests.filter(request => request.op === "Ping").length;
+    // pageshow/online may be delivered after visibilitychange has already won.
+    f.live.reconnectNow("probe");
+    await Bun.sleep(5);
+    expect(f.first.requests.filter(request => request.op === "Ping")).toHaveLength(requests);
+    expect(f.events.filter(event => event === "connected")).toHaveLength(turn + 1);
+  }
+  expect(sockets()).toHaveLength(1);
+  expect(f.first.closeCalls).toBe(0);
+  expect(f.events).not.toContain("disconnected");
+});
+
+test("a second short background return cannot reuse the earlier readiness to send input", async () => {
+  const f = await connected();
+  away(100); await until(() => f.live.isConnected());
+  f.first.script = { slowOps: ["Ping"] };
+  const before = f.first.requests.length;
+  away(100);
+  await until(() => f.first.requests.slice(before).some(request => request.op === "Ping"));
+  expect(f.live.isChecking?.()).toBe(true);
+  await expect(f.live.sendText("w1:p1", "must not send")).rejects.toMatchObject({ code: "disconnected" });
+  expect(f.first.requests.some(request => request.op === "SendText")).toBe(false);
+  const ping = f.first.requests.slice(before).find(request => request.op === "Ping")!;
+  f.first.answer(ping.id, { t_ms: ping.params.t_ms });
+  await until(() => f.live.isConnected());
+  expect(sockets()).toHaveLength(1);
+});
+
 test("returning to a silently dead path reconnects in one handshake instead of waiting out the Ping", async () => {
   const f = await connected();
   // The screen read its config and snapshot, so the next dial asks ahead for both.

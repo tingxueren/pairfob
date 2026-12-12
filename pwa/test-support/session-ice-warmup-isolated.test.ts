@@ -20,13 +20,15 @@ mock.module("../src/lib/protocol/session-upgrade.ts", () => ({ ...upgrades,
 }));
 const { sessionOverWS } = await import("../src/lib/protocol/session-ws");
 const realm = new Window();
-Object.defineProperty(realm.document, "visibilityState", { get: () => "visible" });
+let visibility = "visible";
+Object.defineProperty(realm.document, "visibilityState", { get: () => visibility });
 Object.defineProperty(globalThis, "document", { configurable: true, value: realm.document });
 Object.defineProperty(globalThis, "RTCPeerConnection", { configurable: true, value: class {} });
 let original: typeof WebSocket;
 let live: LiveSession | undefined;
 beforeEach(() => {
   starts = cancels = upgradesStarted = takes = 0;
+  visibility = "visible";
   original = globalThis.WebSocket;
   SessionSocket.instances = []; SessionSocket.hold = "none"; SessionSocket.script = {};
   Object.defineProperty(globalThis, "WebSocket", { configurable: true, writable: true, value: SessionSocket });
@@ -71,4 +73,31 @@ test("relay-only mode and disabled P2P never prepare ICE", async () => {
   live = await sessionOverWS(url, socketPair, { p2p: false });
   expect(starts).toBe(0);
   expect(upgradesStarted).toBe(0);
+});
+
+test("the real session keeps failed ICE backoff across repeated app switches", async () => {
+  let failures = 0;
+  live = await sessionOverWS(url, socketPair, { p2p: true, onP2PAttempt: () => { failures++; } });
+  await until(() => failures === 1); await Bun.sleep(1);
+  for (let turn = 0; turn < 5; turn++) {
+    visibility = "hidden"; realm.document.dispatchEvent(new realm.Event("visibilitychange"));
+    visibility = "visible"; realm.document.dispatchEvent(new realm.Event("visibilitychange"));
+    await until(() => live!.isConnected());
+    live.reconnectNow("probe"); await Bun.sleep(1);
+  }
+  expect(upgradesStarted).toBe(1);
+  expect(failures).toBe(1);
+  expect(SessionSocket.instances).toHaveLength(1);
+});
+
+test("a network change or explicit P2P request can retry after an ICE failure", async () => {
+  let failures = 0;
+  live = await sessionOverWS(url, socketPair, { p2p: true, onP2PAttempt: () => { failures++; } });
+  await until(() => failures === 1); await Bun.sleep(1);
+  live.reconnectNow("path");
+  await until(() => failures === 2); await Bun.sleep(1);
+  expect(live.isConnected()).toBe(true);
+  await expect(live.switchTransport("p2p")).rejects.toThrow("test ICE failure");
+  expect(upgradesStarted).toBe(3);
+  expect(SessionSocket.instances).toHaveLength(1);
 });

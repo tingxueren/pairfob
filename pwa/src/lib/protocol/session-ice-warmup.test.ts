@@ -8,5 +8,5 @@ test("ICE preparation follows the real reconnecting session's authentication lif
     new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
   ]);
   if (code !== 0) throw new Error(`${stdout}\n${stderr}`);
-  expect(stderr).toContain("3 pass");
+  expect(stderr).toContain("5 pass");
 }, 15_000);

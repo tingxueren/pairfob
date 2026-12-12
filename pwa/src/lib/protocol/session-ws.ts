@@ -272,10 +272,13 @@ class ReconnectingSession implements LiveSession {
     if (this.stopped || !this.networkAvailable) return;
     if (!pageHidden()) this.recovery.start();
     if (this.transport) this.transport.recoveryDiagnostic = this.recovery.context();
-    this.direct.resetBackoff();
+    // A foreground return preserves failed-direct cooldowns; a changed network
+    // is new evidence and may try the direct path again immediately.
+    if (reason === "path") this.direct.resetBackoff();
     if (this.transport) {
       // The reads the screen issues once the probe answers leave with it.
       if (this.direct.probe(this.transport, reason)) this.firstReads.send(this.transport, this.herdSessionName);
+      else if (!this.checking && !pageHidden()) this.recovery.ready();
       return;
     }
     if (this.reconnecting || this.connectAbort) {

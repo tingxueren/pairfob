@@ -3,6 +3,7 @@ import { recordConnectionDiagnostic } from "./connection-diagnostics.ts";
 import {
   DIRECT_HEALTH_PING_MS,
   FOREGROUND_RECOVERY_MS,
+  FOREGROUND_PROBE_COALESCE_MS,
   RELAY_WARMUP_DELAY_MS,
   DIRECT_RESTART_MIN_INTERVAL_MS,
   directRetryDelay,
@@ -72,6 +73,7 @@ export class DirectSessionDriver {
   private directAttempt: Promise<void> | null = null;
   private directRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private directRetryAttempt = 0;
+  private directRetryAt = 0;
   private lastRestartAt = 0;
   private hidden = pageHidden();
   private hiddenAt = this.hidden ? Date.now() : 0;
@@ -80,6 +82,7 @@ export class DirectSessionDriver {
   private activityVersion = 0;
   private probeAttempt: { transport: SessionTransport; cancel(): void } | null = null;
   private lastPathCheckAt = 0;
+  private verifiedForeground: { transport: SessionTransport; version: number; at: number } | null = null;
   /** Held while a direct candidate owns the switch; `standby` once a relay was prepared beside it. */
   private commitAttempt: { abandon: AbortController; standby: boolean } | null = null;
   private unwatchIce: (() => void) | null = null;
@@ -124,13 +127,15 @@ export class DirectSessionDriver {
 
   resetBackoff(): void {
     this.directRetryAttempt = 0;
+    this.directRetryAt = 0;
     this.clearDirectRetry();
   }
 
   onRelayReady(transport: SessionTransport): void {
     // The return that found no transport has just been answered by this dial.
     this.awayMs = 0;
-    this.resetBackoff();
+    // A new relay does not make an unreachable direct path more likely to work.
+    this.clearDirectRetry();
     this.startAutomaticDirectUpgrade(transport);
   }
 
@@ -186,7 +191,7 @@ export class DirectSessionDriver {
       this.startAutomaticDirectUpgrade(transport);
       return;
     }
-    this.clearDirectRetry();
+    this.resetBackoff();
     try {
       await this.startDirectUpgrade(transport);
     } catch (error) {
@@ -209,6 +214,11 @@ export class DirectSessionDriver {
   /** True when this call started a probe: duplicates and hidden pages start none. */
   probe(transport: SessionTransport, reason: ReconnectReason): boolean {
     if (this.hidden || pageHidden() || this.probeAttempt?.transport === transport) return false;
+    const verified = this.verifiedForeground;
+    const elapsed = verified ? Date.now() - verified.at : -1;
+    if (reason === "probe" && verified?.transport === transport && verified.version === this.activityVersion
+        && elapsed >= 0 && elapsed < FOREGROUND_PROBE_COALESCE_MS) return false;
+    this.verifiedForeground = null;
     const version = this.activityVersion;
     let expired = false;
     let unwatchFailure = () => {};
@@ -291,6 +301,7 @@ export class DirectSessionDriver {
       if (!current()) return;
       this.host.cancelPreparedRelay();
       transport.diagnose("probe_success", { reason });
+      this.verifiedForeground = { transport, version: this.activityVersion, at: Date.now() };
       this.host.emit({ type: "connected" });
       if (current() && transport.kind === "relay") this.startAutomaticDirectUpgrade(transport);
     } catch (error) {
@@ -339,6 +350,11 @@ export class DirectSessionDriver {
 
   private startAutomaticDirectUpgrade(relay: SessionTransport): void {
     if (!this.canAutoUpgrade(relay) || this.directAttempt) return;
+    const remaining = this.directRetryAt - Date.now();
+    if (remaining > 0) {
+      this.armDirectRetry(relay, remaining);
+      return;
+    }
     this.clearDirectRetry();
     void this.startDirectUpgrade(relay).then(
       () => { this.directRetryAttempt = 0; },
@@ -346,8 +362,8 @@ export class DirectSessionDriver {
     );
   }
 
-  private canAutoUpgrade(relay: SessionTransport): boolean {
-    return !this.hidden && !pageHidden() && this.host.options.p2p === true && this.host.networkMode !== "relay" && typeof RTCPeerConnection !== "undefined" &&
+  private canAutoUpgrade(relay: SessionTransport, requireVisible = true): boolean {
+    return (!requireVisible || (!this.hidden && !pageHidden())) && this.host.options.p2p === true && this.host.networkMode !== "relay" && typeof RTCPeerConnection !== "undefined" &&
       !this.host.stopped && this.host.networkAvailable && this.host.getTransport() === relay && relay.kind === "relay";
   }
 
@@ -433,8 +449,16 @@ export class DirectSessionDriver {
   }
 
   private scheduleDirectRetry(relay: SessionTransport): void {
-    if (!this.canAutoUpgrade(relay) || this.directRetryTimer !== null) return;
+    if (!this.canAutoUpgrade(relay, false) || this.directRetryTimer !== null) return;
     const delay = directRetryDelay(this.directRetryAttempt++);
+    this.directRetryAt = Date.now() + delay;
+    // A failure can settle just after hiding. Keep its deadline without waking
+    // the hidden page; the next verified foreground arms the remaining delay.
+    if (this.canAutoUpgrade(relay)) this.armDirectRetry(relay, delay);
+  }
+
+  private armDirectRetry(relay: SessionTransport, delay: number): void {
+    if (this.directRetryTimer !== null) return;
     this.directRetryTimer = globalThis.setTimeout(() => {
       this.directRetryTimer = null;
       this.startAutomaticDirectUpgrade(relay);

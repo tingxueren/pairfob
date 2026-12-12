@@ -8,5 +8,5 @@ test("a standby handshake races the foreground probe through real encrypted tran
     new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited,
   ]);
   if (code !== 0) throw new Error(`${stdout}\n${stderr}`);
-  expect(stderr).toContain("8 pass");
+  expect(stderr).toContain("10 pass");
 }, 30_000);

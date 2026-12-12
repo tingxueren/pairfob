@@ -23,3 +23,5 @@ export function directRetryDelay(attempt: number, random = Math.random): number 
  * socket younger than the relay's 5s unauthenticated HELLO grace. */
 export const FOREGROUND_RECOVERY_MS = 4_000;
 export const RELAY_WARMUP_DELAY_MS = 500;
+/** Coalesce delayed pageshow/online hints after the same foreground was verified. */
+export const FOREGROUND_PROBE_COALESCE_MS = 1_000;
