@@ -11,6 +11,7 @@ import { agentTitle } from "../../../lib/dashboard";
 import { copy, t, type LocalizedText } from "../../../lib/i18n";
 import { canInterruptAgent } from "../../connection/runtime-status";
 import { markAppPerformance } from "../../../lib/performance-marks";
+import { composeBlock } from "../compose-connection";
 import {
   ProtocolError,
   TerminalFrameAssembler,
@@ -199,11 +200,11 @@ function requestResize(size: FullTerminalFittedSize, remote?: { cols: number; ro
 }
 
 function sendInput(data: Uint8Array, options?: TerminalInputQueueOptions): void {
-  commandPump?.enqueueInput(data, options);
+  if (!composeBlock()) commandPump?.enqueueInput(data, options);
 }
 
 function sendComposedInput(text: string, enter: boolean): boolean {
-  return submitFullTerminalCompose(text, enter, Boolean(bridgeId && !opening && commandPump), sendInput);
+  return submitFullTerminalCompose(text, enter, Boolean(bridgeId && !opening && commandPump && !composeBlock()), sendInput);
 }
 
 function terminalGrid(): { cols: number; rows: number } {
@@ -246,7 +247,7 @@ function caretPoint(): { x: number; y: number } | null {
 }
 
 function sendPadKey(key: string, source?: HTMLElement | null): void {
-  if (!terminal || !bridgeId || opening) return;
+  if (!terminal || !bridgeId || opening || composeBlock()) return;
   const bytes = encodeTerminalKey(key, terminal.modes.applicationCursorKeysMode);
   if (!bytes) return;
   haptic(4, source);

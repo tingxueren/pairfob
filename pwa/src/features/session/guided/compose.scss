@@ -241,6 +241,14 @@
   color: var(--muted);
 }
 
+.send-slot button[data-connection-block]:disabled {
+  padding-inline: 8px;
+  font-size: var(--text-secondary);
+  background: var(--surface-2);
+  color: var(--muted);
+  opacity: 1;
+}
+
 .send-kind-stop {
   padding: 0 14px;
   background: transparent;

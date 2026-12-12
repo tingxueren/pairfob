@@ -7,6 +7,7 @@ import { useConnectionContact, useRuntime } from "../../connection/hooks";
 import { canInterruptAgent } from "../../connection/runtime-status";
 import { useAgentCard } from "../hooks";
 import { composeIME, composeStore } from "../compose-store";
+import { composeBlock, subscribeComposeConnection } from "../compose-connection";
 import {
   acceptPastedFiles,
   dropBlockedAttachments,
@@ -191,22 +192,26 @@ function useSendPointer(ref: RefObject<HTMLButtonElement | null>, onLongPress: (
       preventComposeBlurUnlessIME(event);
       // Blur may commit an IME between the press and the synthesized click.
       // Consume that gesture even if the button becomes enabled meanwhile.
-      fired = composeIME();
+      fired = composeIME() || !!composeBlock();
       clear();
       if (fired || !longPress.current) return;
       timer = window.setTimeout(() => {
         timer = 0;
         fired = true;
-        if (!composeIME()) longPress.current?.();
+        if (!composeIME() && !composeBlock()) longPress.current?.();
       }, LONG_PRESS_MS);
     };
     const click = (event: Event) => {
-      if (!fired && !composeIME()) return;
+      if (!fired && !composeIME() && !composeBlock()) return;
       fired = false;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
     const menu = (event: Event) => { if (timer || fired) event.preventDefault(); };
+    const release = subscribeComposeConnection(() => {
+      if (timer) fired = true;
+      clear();
+    });
     el.addEventListener("pointerdown", down);
     el.addEventListener("mousedown", preventComposeBlurUnlessIME);
     el.addEventListener("pointerup", clear);
@@ -216,6 +221,7 @@ function useSendPointer(ref: RefObject<HTMLButtonElement | null>, onLongPress: (
     el.addEventListener("contextmenu", menu);
     return () => {
       clear();
+      release();
       el.removeEventListener("pointerdown", down);
       el.removeEventListener("mousedown", preventComposeBlurUnlessIME);
       el.removeEventListener("pointerup", clear);
@@ -346,13 +352,17 @@ function sendContent(kind: SendKind, percent: number, compact: boolean): { label
  */
 export function SendButton({ kind: requested, percent, className, onSend, submitsForm = false, stopTarget, longPressStops, disabled = false, compact = false }: SendButtonProps) {
   const composing = useSyncExternalStore(composeStore.subscribe, composeIME, composeIME);
+  const block = useSyncExternalStore(subscribeComposeConnection, composeBlock, composeBlock);
   // A working agent with an empty pre-composition draft would show Stop
   // exactly where the reader is aiming to send their first character.
-  const kind = composing ? "send" : requested;
+  const kind = block ? "busy" : composing ? "send" : requested;
   const ref = useRef<HTMLButtonElement>(null);
   useSendPointer(ref, !composing && !disabled && longPressStops && kind === "send" && stopTarget ? () => startStop(stopTarget) : undefined);
   useEasedWidth(ref, kind);
-  const { label, aria } = sendContent(kind, percent, compact);
+  const { label, aria } = block ? {
+    label: t(block === "offline" ? "compose.offline" : block === "verifying" ? "compose.verifying" : "compose.connecting"),
+    aria: t(block === "offline" ? "compose.offlineAria" : "compose.verifyingAria"),
+  } : sendContent(kind, percent, compact);
   // A stop still arming keeps its look (no grey flash) and only ignores taps.
   const armed = useStopArmed(kind, ref);
   // Once a stop is under way the button already has the width of its widest
@@ -362,19 +372,21 @@ export function SendButton({ kind: requested, percent, className, onSend, submit
   // circle through every kind, so there is no second width to reserve.
   const reserve = !compact && (kind === "stopping" || kind === "force");
   const content = <span className={reserve ? "send-face send-reserve" : "send-face"} data-widest={reserve ? t("compose2.force") : undefined}>
-    <Swap on={kind} className="send-label">{label}</Swap>
+    <Swap on={block ?? kind} className="send-label">{label}</Swap>
   </span>;
   const inert = kind === "busy" || kind === "stopping";
   const submits = submitsForm && (kind === "send" || kind === "enter");
-  return <Button
+  return <><span className="sr-only" role="status">{block ? aria : ""}</span><Button
     ref={ref}
     type={submits ? "submit" : "button"}
     className={`${className} send-kind-${kind}`}
     data-send-kind={kind}
+    data-connection-block={block ?? undefined}
+    title={block ? aria : undefined}
     disabled={disabled || inert || composing}
-    aria-busy={inert || kind === "wait" ? "true" : undefined}
+    aria-busy={block !== "offline" && (inert || kind === "wait") ? "true" : undefined}
     aria-disabled={armed ? undefined : true}
-    aria-label={composing ? t("compose.finishIME") : aria}
+    aria-label={composing && !block ? t("compose.finishIME") : aria}
     onClick={submits ? undefined : (event) => {
       // The click re-renders this button (cancelling a wait turns it back into a
       // submit button) before the browser runs its default action; without this
@@ -385,7 +397,7 @@ export function SendButton({ kind: requested, percent, className, onSend, submit
       else if (kind === "force") forceStop();
       else if (kind === "send" || kind === "enter") onSend();
     }}
-  >{content}</Button>;
+  >{content}</Button></>;
 }
 
 /** Above the send button: blocked attachments need a choice before the message goes. */

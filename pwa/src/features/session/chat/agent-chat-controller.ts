@@ -61,6 +61,7 @@ import { sessionMayTakeFocus } from "../focus";
 import { agentEmptySpec, agentStreamSignature, type AgentEmptySpec } from "./model";
 import { publishAgentChatUI } from "./agent-chat-ui";
 import { captureTraceViewport, restoreReadingPlace, restoreTraceViewport } from "./viewport";
+import { composeBlock } from "../compose-connection";
 import { glideToTail, glidingToTail, pinTail, pinnedTail } from "./tail-glide";
 
 function fingerprint(items: readonly AgentTraceItem[]): string {
@@ -729,7 +730,7 @@ export async function submitAgentPrompt(): Promise<PromptSubmission> {
   const session = liveSession();
   const selected = selectedAgent();
   const text = composeDraft().trim();
-  if (!session || !selected || !text || !canSend(selected) || operationBusy()) return "failed";
+  if (!session || !selected || !text || !canSend(selected) || operationBusy() || composeBlock()) return "failed";
   const owner = capturePromptRequest(session, selected.paneId, text);
   if (!owner) return "failed";
   const occupant = promptOccupant(selected);

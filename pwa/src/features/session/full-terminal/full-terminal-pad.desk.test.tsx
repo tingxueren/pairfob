@@ -87,6 +87,8 @@ afterEach(async () => {
   happy.happyDOM.setWindowSize(PHONE);
 });
 
+(await import("../../../../test-support/compose-connection")).withConnectedCompose();
+
 describe("complete-terminal pad driven by a mouse beside the list", () => {
   test("the keys wait behind 按键; the pad it opens also pages the terminal", () => {
     const { sent, paged } = paint(DESK);

@@ -1,4 +1,6 @@
 import { liveSession } from "../../computers/catalog-store";
+import { composeBlock } from "../compose-connection";
+import { composeIME } from "../compose-store";
 import { currentScreen } from "../../../app/navigation-store";
 import { isFullTerminal, livePaneHash, livePaneText, openPaneId } from "../session-store";
 import { reportMutationError } from "../../connection/mutations";
@@ -116,7 +118,7 @@ function inTurn(send: () => void): void {
  * a pane switch mid-batch can never deliver keys to the wrong terminal.
  */
 export function queueKey(key: string, source?: HTMLElement | null): void {
-  if (!liveSession() || !openPaneId()) return;
+  if (!openPaneId() || composeBlock() || (key === "enter" && composeIME())) return;
   // The modifiers armed when the key was pressed, not when its turn comes.
   const mapped = withModifiers(key);
   if (!mapped.length) return;
@@ -124,6 +126,7 @@ export function queueKey(key: string, source?: HTMLElement | null): void {
 }
 
 function writeKeys(mapped: string[], source?: HTMLElement | null): void {
+  if (composeBlock()) return;
   if (pendingPane && (pendingPane !== openPaneId() || pendingSession !== liveSession())) dropQueuedKeys();
   const wasEmpty = pending.length === 0;
   pendingPane = openPaneId();
@@ -177,6 +180,7 @@ export function flushKeys(): Promise<void> {
   async function drain(session: NonNullable<ReturnType<typeof liveSession>>): Promise<void> {
     try {
       while (ownsQueue() && pending.length) {
+        if (composeBlock()) { dropQueuedKeys(); return; }
         const raw = requiresTerminalText(pending[0]);
         let count = 1;
         while (count < Math.min(pending.length, MAX_BATCH) && requiresTerminalText(pending[count]) === raw) count++;

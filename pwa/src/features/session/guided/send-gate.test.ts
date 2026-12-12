@@ -12,6 +12,8 @@ afterEach(() => {
   selectPane("");
 });
 
+const changeConnection = (await import("../../../../test-support/compose-connection")).withConnectedCompose();
+
 describe("attachment message", () => {
   test("draft, a blank line, then one path per line in tray order", () => {
     expect(attachmentMessage("compare these", ["/w/a.png", "/w/b.png"])).toBe("compare these\n\n/w/a.png\n/w/b.png");
@@ -26,6 +28,53 @@ describe("attachment message", () => {
 });
 
 describe("send gate", () => {
+  test("dropping a blocked file cannot retarget a message to a replacement session with the same pane id", async () => {
+    const { connectSendAttachments, sendWithoutBlocked } = await import("./send-gate");
+    const { attachLiveSession, liveSession } = await import("../../computers/catalog-store");
+    const original = liveSession()!;
+    const replacement = { ...original };
+    let sends = 0;
+    selectPane("shared");
+    connectSendAttachments({
+      state: () => state({}), subscribe: () => () => {}, acceptPaste: () => false,
+      markSent: () => {}, retryBlocked: () => {}, dropBlocked: () => attachLiveSession(replacement),
+    });
+    await requestSend(() => { sends++; }, state({ blocked: 1 }));
+    await sendWithoutBlocked();
+    expect(liveSession()).toBe(replacement);
+    expect(sends).toBe(0);
+  });
+
+  test("a lost connection cancels both the upload wait and the blocked-file choice", async () => {
+    const { connectSendAttachments, sendWithoutBlocked } = await import("./send-gate");
+    let ready: (() => void) | null = null;
+    let sends = 0, drops = 0;
+    const run = () => { sends++; };
+    connectSendAttachments({
+      state: () => state({ readyPaths: ["/w/ready"] }),
+      subscribe: listener => { ready = listener; return () => { ready = null; }; },
+      markSent: () => {}, retryBlocked: () => {}, dropBlocked: () => { drops++; }, acceptPaste: () => false,
+    });
+    selectPane("shared");
+    await requestSend(run, state({ pending: 1 }));
+    expect(sendGateSnapshot().waiting).toBe(true);
+    const late = ready as (() => void) | null;
+    expect(late).not.toBeNull();
+    changeConnection("verifying");
+    expect(sendGateSnapshot().waiting).toBe(false);
+    await requestSend(run);
+    changeConnection("connected");
+    late!();
+    expect(sends).toBe(0);
+    await requestSend(run, state({ blocked: 1 }));
+    expect(sendGateSnapshot().issue).toBe(true);
+    changeConnection("disconnected");
+    changeConnection("connected");
+    await sendWithoutBlocked();
+    expect([sends, drops]).toEqual([0, 0]);
+    await requestSend(run);
+    expect(sends).toBe(1);
+  });
   test("ready attachments send immediately with their paths", async () => {
     const runs: string[][] = [];
     await requestSend((paths) => { runs.push([...paths]); }, state({ readyPaths: ["/w/a.png"], total: 1 }));

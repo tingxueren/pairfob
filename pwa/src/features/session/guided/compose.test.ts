@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 const composeSource = await Bun.file(new URL("./compose.ts", import.meta.url)).text();
+const guardedSource = await Bun.file(new URL("./guarded-submit.ts", import.meta.url)).text();
 const composeViewSource = await Bun.file(new URL("./session-compose.tsx", import.meta.url)).text();
 const controlsSource = await Bun.file(new URL("./compose-controls.tsx", import.meta.url)).text();
 
@@ -47,10 +48,10 @@ describe("compose send button", () => {
   });
 
   test("submit binds Enter to the exact confirmed screen", () => {
-    const submit = composeSource.slice(composeSource.indexOf("async function guardedSubmit"));
-    expect(composeSource).toContain("const GUARDED_PANE_READ_LINES = 80");
+    const submit = guardedSource;
+    expect(guardedSource).toContain("const GUARDED_PANE_READ_LINES = 80");
     expect(submit).toContain('paneRead(paneId, GUARDED_PANE_READ_LINES, "text")');
-    expect(submit).toContain('currentScreen() === "pane"');
+    expect(composeSource).toContain('currentScreen() === "pane"');
     expect(submit).toContain("intent: \"submit\"");
     expect(submit).toContain("expected_signature: expectedSignature");
   });
@@ -59,13 +60,13 @@ describe("compose send button", () => {
     const submit = composeSource.slice(composeSource.indexOf("export async function submitTyped"));
     expect(submit).toContain("submitBusy");
     expect(submit).toContain("finally");
-    expect(composeSource).toContain("composeDraft() === message.draft");
+    expect(composeSource).toContain("composeDraft() === draft");
     expect(controlsSource).toContain('t("compose.sending")');
-    expect(controlsSource).toContain('aria-busy={inert || kind === "wait" ? "true" : undefined}');
+    expect(controlsSource).toContain('aria-busy={block !== "offline" && (inert || kind === "wait") ? "true" : undefined}');
   });
 
   test("keeps delayed guarded submit automatic and quiet unless it stalls", () => {
-    const guarded = composeSource.slice(composeSource.indexOf("async function guardedSubmit"));
+    const guarded = guardedSource;
     expect(guarded).toContain("retryRead:");
     expect(guarded).not.toContain("showStatus(");
     expect(composeSource).not.toContain('t("compose.submitPending")');

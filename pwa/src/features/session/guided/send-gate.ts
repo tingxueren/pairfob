@@ -1,5 +1,7 @@
 import { openPaneId } from "../session-store";
+import { liveSession } from "../../computers/catalog-store";
 import { composeIME } from "../compose-store";
+import { composeBlock, subscribeComposeConnection } from "../compose-connection";
 
 /**
  * Attachments ride with the message (session page v2): the gate between a send
@@ -63,15 +65,24 @@ export type SendGateSnapshot = Readonly<{
   issue: boolean;
 }>;
 
-type Pending = { paneId: string; run: SendRun };
+type Pending = { paneId: string; session: ReturnType<typeof liveSession>; run: SendRun };
+
+function ownsSend(pending: Pending): boolean {
+  return pending.paneId === openPaneId() && pending.session === liveSession() && !composeIME() && !composeBlock();
+}
 
 let waiting: Pending | null = null;
 let issue: Pending | null = null;
 let unsubscribeUploads: (() => void) | null = null;
+let unsubscribeConnection: (() => void) | null = null;
 let snap: SendGateSnapshot = { waiting: false, issue: false };
 const listeners = new Set<() => void>();
 
 function publish(): void {
+  // A pending upload or choice must not become an automatic send after
+  // verification, network loss or a switch to a computer with the same pane.
+  if (waiting || issue) unsubscribeConnection ??= subscribeComposeConnection(resetSendGate);
+  else { unsubscribeConnection?.(); unsubscribeConnection = null; }
   const next = { waiting: waiting !== null, issue: issue !== null };
   if (next.waiting === snap.waiting && next.issue === snap.issue) return;
   snap = next;
@@ -106,7 +117,7 @@ function uploadsSettled(): void {
   waiting = null;
   stopWatchingUploads();
   publish();
-  if (pending.paneId !== openPaneId()) return;
+  if (!ownsSend(pending)) return;
   void requestSend(pending.run);
 }
 
@@ -115,21 +126,22 @@ function uploadsSettled(): void {
  * promise when it ran immediately.
  */
 export function requestSend(run: SendRun, state: GateAttachments = port.state()): void | Promise<void> {
-  if (composeIME()) return;
-  const paneId = openPaneId();
+  if (composeIME() || composeBlock()) return;
+  const requested = { paneId: openPaneId(), session: liveSession(), run };
   issue = null;
   if (state.pending > 0) {
-    waiting = { paneId, run };
+    waiting = requested;
     unsubscribeUploads ??= port.subscribe(uploadsSettled);
     publish();
     return;
   }
   if (state.blocked > 0) {
-    issue = { paneId, run };
+    issue = requested;
     publish();
     return;
   }
   publish();
+  if (!ownsSend(requested)) return;
   return run(state.readyPaths);
 }
 
@@ -153,13 +165,14 @@ export function retrySendIssue(): void {
 
 /** 不带它发送: drop the blocked items and send the rest. */
 export function sendWithoutBlocked(): void | Promise<void> {
-  if (composeIME()) return;
+  if (composeIME() || composeBlock()) return;
   const pending = issue;
   issue = null;
   publish();
-  if (!pending || pending.paneId !== openPaneId()) return;
+  if (!pending || !ownsSend(pending)) return;
   port.dropBlocked();
-  return pending.run(port.state().readyPaths);
+  const { readyPaths } = port.state();
+  if (ownsSend(pending)) return pending.run(readyPaths);
 }
 
 /** The dock unmounted or the pane changed: nothing pending may fire later. */

@@ -22,10 +22,9 @@ import { liveSession } from "../../computers/catalog-store";
 import { currentScreen } from "../../../app/navigation-store";
 import { livePaneHash, openPaneId, paneFollow } from "../session-store";
 import { currentViewIncarnation } from "../drafts/compose-drafts";
-import { guardedReply } from "../../../lib/guarded";
+import { guardedSubmit } from "./guarded-submit";
 import { t } from "../../../lib/i18n";
 import { fitOperationPrompt } from "../../../lib/operations";
-import { type NoticeScope } from "../../../lib/notice-scope";
 import { type LiveSession } from "../../../lib/protocol/client";
 import { ProtocolError } from "../../../lib/protocol/errors";
 import { reconcileAmbiguousMutation, reportMutationError } from "../../connection/mutations";
@@ -42,6 +41,7 @@ import { hardwareLiveKey } from "../keypad/hardware-keys";
 import { withKeyboardModifiers } from "../keypad/keypad";
 import { returnAddsNewline, withQuickCommand, withSlashCommand, fieldKeepsControlChord } from "../compose-keys";
 import { acceptComposePaste, attachmentMessage, markSentAttachments, requestSend, resetSendGate } from "./send-gate";
+import { composeBlock, subscribeComposeConnection } from "../compose-connection";
 
 const SPECIAL_KEYS: Record<string, string> = {
   Enter: "enter",
@@ -212,7 +212,7 @@ function restoreLiveInput(text: string, paneId: string): void {
 function ensureLiveInputPump(): LiveInputPump | null {
   const session = liveSession();
   const paneId = openPaneId();
-  if (!session || !paneId) return null;
+  if (!session || !paneId || composeBlock()) return null;
   if (liveInputPump && liveInputSession === session && liveInputPane === paneId) return liveInputPump;
   // A pump left from another pane goes, and what waited for it with it. With
   // none there is nothing to stop: a page key pressed before the first
@@ -266,6 +266,16 @@ function ensureLiveInputPump(): LiveInputPump | null {
 }
 
 function typeLive(text: string): boolean {
+  if (text && composeBlock()) {
+    // Keep unavailable live keystrokes in a batch draft. The next keystroke
+    // after recovery must never flush text typed while disconnected.
+    const owner = liveComposeOwner();
+    if (owner.paneId) setPaneComposeLive(owner.paneId, false);
+    if (!liveOwnerMoved(owner)) writeComposeLive(false);
+    if (liveOwnerMoved(owner)) parkLiveComposeText(text, owner);
+    else restoreLiveInput(text, owner.paneId);
+    return true;
+  }
   if (!text || !ensureLiveInputPump()) return false;
   const paneId = openPaneId();
   let now = true;
@@ -323,7 +333,7 @@ export function syncComposeMode(): void {
 }
 
 export async function setComposeLive(on: boolean): Promise<void> {
-  if (composeIME()) return;
+  if (composeIME() || (on && composeBlock())) return;
   if (composeLive() === on) {
     syncComposeMode();
     return;
@@ -340,7 +350,7 @@ export async function setComposeLive(on: boolean): Promise<void> {
     const draft = composeDraft();
     clearComposeDraft();
     writeComposeLive(true);
-    if (draft) typeLive(draft);
+    if (draft && !typeLive(draft)) restoreLiveInput(draft, paneId);
     await flushLiveInput();
     if (openPaneId() !== paneId || liveSession() !== session) return;
   }
@@ -466,49 +476,9 @@ export function setComposeText(text: string): void {
 }
 
 const stallNotice = () => t("compose.stall");
-// Must match the daemon's guarded Enter read. Herdr protocol 19 interprets
-// lines=0 as a zero-row snapshot, so an explicit positive window is required.
-const GUARDED_PANE_READ_LINES = 80;
-
-const RETRYABLE_GUARDED_READ = new Set(["backpressure", "daemon_replaced", "disconnected", "reconnecting", "timeout", "unbound"]);
-
-async function guardedSubmit(
-  session: LiveSession,
-  paneId: string,
-  message: { text: string; draft: string; attachments: boolean },
-  noticeScope: NoticeScope,
-  incarnation: number,
-): Promise<"sent" | "stalled" | "cancelled"> {
-  const isActive = () => liveSession() === session && currentViewIncarnation() === incarnation
-    && currentScreen() === "pane" && openPaneId() === paneId && noticeScopeIsCurrent(noticeScope);
-  return guardedReply({
-    text: message.text,
-    isActive,
-    sendText: async (value) => {
-      await session.sendText(paneId, value);
-      if (!isActive()) return;
-      // The text is in the terminal now: the draft and the attached paths it
-      // carried must not be offered again, whether or not Enter follows.
-      if (composeDraft() === message.draft) clearComposeDraft();
-      if (message.attachments) markSentAttachments();
-    },
-    // Matching the daemon's bounds makes this hash a proof of the exact screen
-    // it will check immediately before sending Enter.
-    read: async () => session.paneRead(paneId, GUARDED_PANE_READ_LINES, "text"),
-    retryRead: (error) => error instanceof ProtocolError && RETRYABLE_GUARDED_READ.has(error.code),
-    sendEnter: async ({ expectedPrompt: prompt, expectedSignature }) => {
-      await session.sendKeys(paneId, ["enter"], {
-        intent: "submit",
-        expected_prompt: prompt,
-        expected_signature: expectedSignature,
-      });
-    },
-  });
-}
-
 /** Enter in live input: a key like any other, written after the text typed before it (`liveOrder`). */
 function submitLiveEnter(): void {
-  queueKey("enter");
+  if (!composeBlock()) queueKey("enter");
 }
 
 /**
@@ -517,10 +487,17 @@ function submitLiveEnter(): void {
  */
 export async function submitTyped(allowBareEnter = false): Promise<void> {
   if (composeIME()) return;
-  await requestSend((paths) => submitMessage(paths, allowBareEnter));
+  await requestSend(async (paths) => {
+    const owner = liveComposeOwner();
+    let interrupted = false;
+    const stop = subscribeComposeConnection(() => { interrupted = true; });
+    const canContinue = () => !interrupted && !composeBlock() && !composeIME() && !liveOwnerMoved(owner);
+    try { await submitMessage(paths, allowBareEnter, canContinue); }
+    finally { stop(); }
+  });
 }
 
-async function submitMessage(paths: readonly string[], allowBareEnter: boolean): Promise<void> {
+async function submitMessage(paths: readonly string[], allowBareEnter: boolean, canContinue: () => boolean): Promise<void> {
   if (composeLive()) {
     if (!paths.length) {
       if (allowBareEnter) submitLiveEnter();
@@ -532,7 +509,7 @@ async function submitMessage(paths: readonly string[], allowBareEnter: boolean):
     if (composeLive()) return;
   }
   const session = liveSession();
-  if (!session || !openPaneId() || submitBusy || composeIME()) return;
+  if (!session || !openPaneId() || submitBusy || !canContinue()) return;
   const paneId = openPaneId();
   const draft = composeDraft();
   const text = attachmentMessage(draft, paths);
@@ -548,10 +525,19 @@ async function submitMessage(paths: readonly string[], allowBareEnter: boolean):
   syncSendButton();
   const noticeScope = captureNoticeScope();
   const incarnation = currentViewIncarnation();
-  const ownsSubmit = () => liveSession() === session && currentViewIncarnation() === incarnation && noticeScopeIsCurrent(noticeScope);
+  const ownsSubmit = () => liveSession() === session && currentViewIncarnation() === incarnation
+    && currentScreen() === "pane" && openPaneId() === paneId && noticeScopeIsCurrent(noticeScope);
+  const isActive = () => canContinue() && ownsSubmit();
   try {
     await flushKeys();
-    const outcome = await guardedSubmit(session, paneId, { text, draft, attachments: paths.length > 0 }, noticeScope, incarnation);
+    if (!isActive()) return;
+    const outcome = await guardedSubmit(session, paneId, text, isActive, () => {
+      // An accepted or ambiguous write consumes the submitted draft even if
+      // verification interrupted the second step. Preserve newer edits.
+      if (!ownsSubmit()) return;
+      if (composeDraft() === draft) clearComposeDraft();
+      if (paths.length && ownsSubmit()) markSentAttachments();
+    });
     if (!ownsSubmit()) return;
     if (outcome === "cancelled") {
       clearNoticeForScope(noticeScope);
@@ -697,7 +683,7 @@ export function bindTermField(input: HTMLTextAreaElement): () => void {
     // Live input already turns each character into terminal bytes through
     // `encodeLiveKey`, which applies the same latch. A draft does not, so the
     // character that would have joined it is spent as the chord instead.
-    if (composeLive() || composeIME() || event.isComposing) return;
+    if (composeLive() || composeIME() || event.isComposing || composeBlock()) return;
     if (event.inputType !== "insertText" || !event.data || Array.from(event.data).length !== 1) return;
     const mapped = withKeyboardModifiers(event.data === " " ? "space" : event.data);
     if (!mapped?.length) return;

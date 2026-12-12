@@ -87,6 +87,8 @@ afterEach(() => {
   restore = [];
 });
 
+(await import("../../../../test-support/compose-connection")).withConnectedCompose();
+
 describe("the label of a button that changed kind", () => {
   test("a first paint and the same kind drawn again are still", () => {
     act(() => renderReact(button("send")));

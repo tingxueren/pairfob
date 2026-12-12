@@ -101,6 +101,8 @@ afterEach(async () => {
   appRoot().replaceChildren();
 });
 
+(await import("../../../../test-support/compose-connection")).withConnectedCompose();
+
 describe("compose trailing Enter", () => {
   const lifted = [
     "╭──────────────────────────────────────────────────╮",

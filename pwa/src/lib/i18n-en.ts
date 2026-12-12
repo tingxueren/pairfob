@@ -428,6 +428,11 @@ export const en: { [K in keyof typeof zh]: string } = {
   "compose.sendingAria": "Sending to the terminal",
   "compose.sendEnterAria": "Send to the terminal and press Enter",
   "compose.finishIME": "Finish composing before sending",
+  "compose.verifying": "Checking",
+  "compose.connecting": "Reconnecting",
+  "compose.offline": "Offline",
+  "compose.offlineAria": "Offline. Your draft stays on this page. Press Send when connected.",
+  "compose.verifyingAria": "Checking the connection. You can keep editing. Press Send when connected.",
   "compose.enterAria": "Send Enter to the terminal",
   "compose.stall": "Text is in, but the terminal did not show a checkable echo. Automatic Enter stopped so nothing is confirmed blindly. Look at the current screen.",
 

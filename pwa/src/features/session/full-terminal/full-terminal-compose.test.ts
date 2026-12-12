@@ -91,6 +91,8 @@ afterEach(async () => {
   appRoot().replaceChildren();
 });
 
+(await import("../../../../test-support/compose-connection")).withConnectedCompose();
+
 describe("complete-terminal compose input", () => {
   test("expanding the pad and submitting settled text preserve the focused textarea", () => {
     setKeysExpanded(false);

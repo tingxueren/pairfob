@@ -246,6 +246,7 @@ test("guarded form prevents duplicate submission and does not replay unknown out
   await act(async () => { ack.reject(new ProtocolError("unknown_outcome", "uncertain")); await wait(10); });
   expect(sent).toHaveLength(1);
   expect(keys).toEqual([]);
+  expect(field().value).toBe("");
   expect(field() === input).toBeTrue();
   expect(appRoot().querySelector<HTMLButtonElement>(".send-btn")?.disabled).toBeFalse();
   act(syncSendButton);

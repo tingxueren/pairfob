@@ -17,6 +17,7 @@ import { haptic } from "../../../lib/dom";
 import { showError } from "../../../app/notices-store";
 import { fitComposeHeight } from "../compose-size";
 import { preventComposeBlurUnlessIME } from "../compose-focus";
+import { composeBlock, subscribeComposeConnection } from "../compose-connection";
 import { returnAddsNewline, withQuickCommand, withSlashCommand } from "../compose-keys";
 import { withKeyboardModifiers } from "../keypad/keypad";
 import { acceptComposePaste, attachmentMessage, markSentAttachments, requestSend, resetSendGate } from "../guided/send-gate";
@@ -150,6 +151,7 @@ function sizeField(field: HTMLTextAreaElement): void {
  * per line) followed by Enter. False when nothing was delivered.
  */
 function deliverMessage(paths: readonly string[], send: (text: string, enter: boolean) => boolean): boolean {
+  if (composeBlock()) return false;
   const draft = composeDraft();
   const text = attachmentMessage(draft, paths);
   if (fitOperationPrompt(text).truncated) {
@@ -299,7 +301,7 @@ export function bindFullTerminalCompose(
     // while Chromium updates the value before it. A microtask observes either
     // ordering without relying on a timer or sending the unfinished candidate.
     queueMicrotask(() => {
-      if (!alive) return;
+      if (!alive || !deferredSubmitQueued) return;
       deferredSubmitQueued = false;
       if (enterPolicy.composing) return;
       submit();
@@ -325,7 +327,7 @@ export function bindFullTerminalCompose(
   const onBeforeInput = (event: InputEvent): void => {
     // The batch field edits a draft, so unlike live input it needs the latch
     // spent here: the character becomes the chord instead of joining the text.
-    if (!options.sendKey || composeLive() || enterPolicy.composing || composeIME() || event.isComposing) return;
+    if (!options.sendKey || composeLive() || enterPolicy.composing || composeIME() || event.isComposing || composeBlock()) return;
     if (event.inputType !== "insertText" || !event.data || Array.from(event.data).length !== 1) return;
     const mapped = withKeyboardModifiers(event.data === " " ? "space" : event.data);
     if (!mapped?.length) return;
@@ -365,6 +367,10 @@ export function bindFullTerminalCompose(
   const onKeyDown = (event: KeyboardEvent): void => {
     // Return adds a line on a phone; it never reaches the IME submit policy.
     if (returnAddsNewline(event, options.phoneField?.() === true)) return;
+    if (event.key === "Enter" && composeBlock()) {
+      if (!event.isComposing && !enterPolicy.composing && !event.shiftKey) event.preventDefault();
+      return;
+    }
     const action = transition({
       type: "keydown",
       enter: event.key === "Enter",
@@ -404,10 +410,15 @@ export function bindFullTerminalCompose(
   field.addEventListener("paste", acceptComposePaste);
   form.addEventListener("submit", onSubmit);
   sendButton?.addEventListener("pointerdown", preventComposeBlurUnlessIME);
+  const stopWatching = subscribeComposeConnection(() => {
+    deferredSubmitQueued = false;
+    transition({ type: "keyup", enter: true });
+  });
 
   const dispose = (): void => {
     if (!alive) return;
     alive = false;
+    stopWatching();
     deferredSubmitQueued = false;
     if (blurTimer !== null) window.clearTimeout(blurTimer);
     blurTimer = null;
@@ -434,7 +445,7 @@ export function setFullTerminalInputMode(
   sendCompose: FullTerminalControlsOptions["sendCompose"],
   repaint: () => void,
 ): void {
-  if (composeIME()) return;
+  if (composeIME() || (live && composeBlock())) return;
   if (composeLive() === live) {
     repaint();
     return;

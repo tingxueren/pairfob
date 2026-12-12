@@ -77,6 +77,8 @@ afterEach(async () => {
   appRoot().replaceChildren();
 });
 
+(await import("../../../../test-support/compose-connection")).withConnectedCompose();
+
 describe("React full-terminal compose", () => {
   test("expanding the pad and submitting settled text preserve the focused textarea", async () => {
     setKeysExpanded(false);

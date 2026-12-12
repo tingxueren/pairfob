@@ -59,6 +59,8 @@ afterEach(async () => {
   happy.happyDOM.setWindowSize({ width: 390, height: 844 });
 });
 
+(await import("../../../../test-support/compose-connection")).withConnectedCompose();
+
 describe("chat dock keyboard hint", () => {
   test("a mouse beside the list reads what Enter and Shift+Enter do", () => {
     paint(1440, 900);
