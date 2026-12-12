@@ -53,10 +53,13 @@ test("the shipped worker serves the freshly primed shell when navigation exceeds
   };
   let handler!: (event: { request: Request; respondWith: (response: Promise<Response>) => void; waitUntil: (work: Promise<unknown>) => void }) => void;
   let slow = false;
+  let portal = true;
   let finishNetwork!: (response: Response) => void;
   const upstream = async (request: Request | string) => {
     if (slow) return new Promise<Response>(resolve => { finishNetwork = resolve; });
-    const response = new URL(key(request)).pathname === "/pair" ? html() : new Response("asset");
+    const path = new URL(key(request)).pathname;
+    const response = path === "/pair" ? html() : portal ? html("<p>Sign in</p>") :
+      new Response("asset", { headers: { "content-type": path.endsWith(".css") ? "text/css" : "text/javascript" } });
     Object.defineProperty(response, "type", { value: "basic" });
     return response;
   };
@@ -73,6 +76,12 @@ test("the shipped worker serves the freshly primed shell when navigation exceeds
     return reply!;
   };
   globalThis.fetch = ((url, options) => dispatch(new Request(url, options))) as typeof fetch;
+  for (const asset of ["/assets/new.js", "/assets/new.css"]) {
+    const response = await dispatch(new Request(origin + asset));
+    expect(response.ok).toBeFalse();
+    expect(cached.has(origin + asset)).toBeFalse();
+  }
+  portal = false;
   const target = await preparePageRefresh(origin + "/pair", new AbortController().signal);
   expect(await cached.get(origin + "/pair")!.clone().text()).toBe("old page");
   slow = true;

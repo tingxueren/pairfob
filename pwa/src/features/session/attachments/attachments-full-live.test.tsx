@@ -15,6 +15,7 @@ import { selectPane, setFullTerminal } from "../session-store";
 import { composeLive, setComposeDraft, setComposeLive } from "../compose-store";
 import { resetComposeDrafts } from "../drafts/compose-drafts";
 import { FullTerminalPad } from "../full-terminal/full-terminal-pad";
+import { getFullTerminalView, publishFullTerminalView, resetFullTerminalView } from "../full-terminal/full-terminal-view";
 import type { FullTerminalControlsOptions } from "../full-terminal/full-terminal-compose";
 import {
   addPickedFiles,
@@ -56,6 +57,7 @@ beforeEach(async () => {
   setScreen("pane");
   selectPane("p1");
   setFullTerminal(true);
+  publishFullTerminalView({ ...getFullTerminalView(), stage: "live", busy: false, owner: "d1", paneId: "p1" });
   setCredential({ daemonId: "d1" } as unknown as PairResult);
   attachLiveSession(session);
   applyCapabilities({ ...NO_OPERATION_CAPABILITIES, upload_file: true } as never, []);
@@ -93,6 +95,7 @@ afterEach(async () => {
   attachLiveSession(null);
   setCredential(null);
   setFullTerminal(false);
+  resetFullTerminalView();
   setComposeDraft("");
   await act(async () => setComposeLive(false));
   resetAttachmentQueues();
@@ -174,6 +177,12 @@ describe("full terminal live mode attachment entry", () => {
       await startUpload(SCOPE, queueSnapshot(KEY)!.items[0].localId);
     });
     const send = appRoot().querySelector<HTMLButtonElement>(".full-terminal-live-actions .full-terminal-compose-send")!;
+    const ready = getFullTerminalView();
+    await act(() => publishFullTerminalView({ ...ready, stage: "waiting" }));
+    expect(send.disabled).toBeTrue();
+    await act(() => { send.click(); });
+    await act(() => publishFullTerminalView(ready));
+    expect(sent).toEqual([]);
     expect(send.dataset.sendKind).toBe("send");
     await act(async () => { send.click(); });
     // The message goes through the batch path (paths typed live would press Enter
