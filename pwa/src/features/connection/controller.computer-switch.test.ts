@@ -305,6 +305,46 @@ describe("switching back to a computer this page holds", () => {
     }
   });
 
+  test("a dormant switch paints only the cached list until the selected session verifies", async () => {
+    const { connect, created } = machines();
+    await establish(pair(aId), connect);
+    const a = created.get(aId)!;
+    await establish(pair(bId), connect);
+    applyCapabilities({ rename_file: true }, ["codex"]);
+    let verifying = true, probes = 0, reads = 0;
+    a.isConnected = () => !verifying;
+    a.isChecking = () => verifying;
+    a.reconnectNow = () => { expect(liveSession()).toBe(a); probes++; };
+    const original = a.getConfig;
+    a.getConfig = async () => { reads++; return original(); };
+    await establish(pair(aId), connect);
+    expect(paintedPaneIds()).toEqual([aId + "-1"]);
+    expect(capabilityEnabled("rename_file")).toBe(false);
+    expect(probes).toBe(1);
+    expect(reads).toBe(0);
+    verifying = false;
+    a.emit({ type: "connected" });
+    await Promise.resolve();
+    expect(reads).toBe(1);
+  });
+
+  test("a rapid reverse switch ignores the inactive computer's later verification", async () => {
+    const { connect, created } = machines();
+    await establish(pair(aId), connect);
+    await establish(pair(bId), connect);
+    const a = created.get(aId)!;
+    let verifying = true;
+    a.isChecking = () => verifying;
+    a.isConnected = () => !verifying;
+    await establish(pair(aId), connect);
+    await establish(pair(bId), connect);
+    verifying = false;
+    a.emit({ type: "connected" });
+    await Promise.resolve();
+    expect(liveSession()).toBe(created.get(bId)!);
+    expect(paintedPaneIds()).toEqual([bId + "-1"]);
+  });
+
   test("an old read of the computer left cannot overwrite the restored rows", async () => {
     const { created, connect } = machines();
     await establish(pair(aId), connect);

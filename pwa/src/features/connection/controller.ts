@@ -135,6 +135,7 @@ const livePolling = createLivePolling({
 const computerSessions = new ComputerSessions();
 const connectComputerSession: SessionConnector = (credential, observeP2PAttempt) =>
   sessionOverWS(wsURL({ daemonId: credential.daemonId }), credential, {
+    isSelected: session => session === liveSession(),
     p2p: connectionStore.get().p2pEnabled,
     networkMode: connectionStore.get().networkMode,
     onP2PAttempt: (observation) => {

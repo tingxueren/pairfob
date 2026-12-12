@@ -136,3 +136,74 @@ test("a dial surviving hidden and visible is attributed to the new foreground re
     else Reflect.deleteProperty(globalThis, "document");
   }
 }, 15000);
+
+test("four pooled transports verify only the selected computer, then each one on demand", async () => {
+  const { Window } = await import("happy-dom");
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const realm = new Window();
+  let visibility = "visible";
+  Object.defineProperty(realm.document, "visibilityState", { get: () => visibility });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: realm.document });
+  const sessions: LiveSession[] = [];
+  let selected = 0;
+  const show = (state: string) => {
+    visibility = state;
+    realm.document.dispatchEvent(new realm.Event("visibilitychange"));
+  };
+  try {
+    for (let i = 0; i < 4; i++) {
+      selected = i;
+      sessions.push(await sessionOverWS("wss://pairfob.test/v2/ws", socketPair, {
+        networkMode: "relay", isSelected: session => session === sessions[selected],
+      }));
+    }
+    const sockets = SessionSocket.instances.slice();
+    await until(() => sockets.every(s => s.operations.includes("Snapshot")));
+    const baseline = sockets.map(s => s.operations.length);
+    const reads = () => sockets.map((s, i) => s.operations.slice(baseline[i]));
+    const probes = () => reads().map(ops => ops.filter(op => op === "Ping").length);
+    show("hidden");
+    expect(sessions.every(s => !s.isConnected())).toBe(true);
+    show("visible");
+    // Online and pageshow can arrive alongside visibilitychange.
+    for (const session of sessions) session.reconnectNow("probe");
+    await until(() => sessions[selected].isConnected());
+    expect(probes()).toEqual([0, 0, 0, 1]);
+    expect(reads().slice(0, 3)).toEqual([[], [], []]);
+    await expect(sessions[0].sendText("w1:p1", "never queue")).rejects.toMatchObject({ code: "disconnected" });
+    selected = 0;
+    sessions[0].reconnectNow("probe");
+    await until(() => sessions[0].isConnected());
+    expect(probes()).toEqual([1, 0, 0, 1]);
+    expect(SessionSocket.instances).toHaveLength(4);
+    expect(reads().flat().every(op => ["Ping", "GetConfig", "Snapshot"].includes(op))).toBe(true);
+    // A lost dormant socket waits for selection before spending a handshake.
+    sockets[1].finishClose();
+    await Bun.sleep(25);
+    expect(SessionSocket.instances).toHaveLength(4);
+    selected = 1;
+    sessions[1].reconnectNow("probe");
+    await until(() => sessions[1].isConnected());
+    expect(SessionSocket.instances).toHaveLength(5);
+    expect(SessionSocket.instances.flatMap(s => s.operations)).not.toContain("SendText");
+  } finally {
+    for (const session of sessions) session.close();
+    if (descriptor) Object.defineProperty(globalThis, "document", descriptor);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+}, 15000);
+
+test("a real offline and online transition dials an inactive computer only once selected", async () => {
+  let selected = false;
+  live = await sessionOverWS("wss://pairfob.test/v2/ws", socketPair, { networkMode: "relay", isSelected: () => selected });
+  live.setNetworkAvailable(false);
+  live.setNetworkAvailable(true);
+  live.reconnectNow("path");
+  await Bun.sleep(20);
+  expect(live.isConnected()).toBe(false);
+  expect(SessionSocket.instances).toHaveLength(1);
+  selected = true;
+  live.reconnectNow("probe");
+  await until(() => live!.isConnected());
+  expect(SessionSocket.instances).toHaveLength(2);
+});

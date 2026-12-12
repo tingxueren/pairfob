@@ -337,6 +337,10 @@ export async function establish(
   await ctx.ports.saveCredential(seen).catch(() => undefined);
   if (!stillThisAttempt(attempt)) return;
   session.setNetworkAvailable(networkOnline());
+  // Only the selected computer verifies its path on foreground return. On a
+  // later switch, wake its parked connection before any runtime reads.
+  if (networkOnline() && ctx.ports.documentVisible() && !session.isConnected()) session.reconnectNow("probe");
+  if (!stillThisAttempt(attempt)) return;
   if (activated.reused) void session.switchTransport(connectionStore.get().networkMode).catch(() => undefined);
   // The retained path already loaded it under the destination credential.
   if (!retained) reloadCompletionSeen();
@@ -355,8 +359,11 @@ export async function establish(
   else ctx.ports.clearNotice();
   ctx.ports.commitView();
   if (!stillThisAttempt(attempt)) return;
-  ctx.ports.startPolling();
-  await ctx.ports.refreshRuntime();
+  // A pending verification will refresh on the selected session's connected event.
+  if (session.isConnected()) {
+    ctx.ports.startPolling();
+    await ctx.ports.refreshRuntime();
+  }
   if (!stillThisAttempt(attempt)) return;
   await reloadComputers(ctx.ports, { attempt }).catch(() => undefined);
 }

@@ -121,6 +121,8 @@ export { trackMutationDelivery } from "./session-mutation.ts";
 export type SessionOptions = {
   p2p?: boolean;
   networkMode?: NetworkMode;
+  /** Pooled clients defer foreground work until their owner selects them. */
+  isSelected?: (session: LiveSession) => boolean;
   onP2PAttempt?: (observation: P2PAttemptObservation) => void;
 };
 
@@ -270,11 +272,15 @@ class ReconnectingSession implements LiveSession {
   };
   reconnectNow = (reason: ReconnectReason = "probe"): void => {
     if (this.stopped || !this.networkAvailable) return;
-    if (!pageHidden()) this.recovery.start();
-    if (this.transport) this.transport.recoveryDiagnostic = this.recovery.context();
     // A foreground return preserves failed-direct cooldowns; a changed network
     // is new evidence and may try the direct path again immediately.
     if (reason === "path") this.direct.resetBackoff();
+    if (this.options.isSelected?.(this) === false) {
+      if (this.transport) this.emit({ type: "checking" });
+      return;
+    }
+    if (!pageHidden()) this.recovery.start();
+    if (this.transport) this.transport.recoveryDiagnostic = this.recovery.context();
     if (this.transport) {
       // The reads the screen issues once the probe answers leave with it.
       if (this.direct.probe(this.transport, reason)) this.firstReads.send(this.transport, this.herdSessionName);
@@ -747,13 +753,17 @@ class ReconnectingSession implements LiveSession {
     return this.transportSwitch.end(lease);
   }
 
+  private canRedial(): boolean {
+    return !this.stopped && this.networkAvailable && !pageHidden() && this.options.isSelected?.(this) !== false;
+  }
+
   private scheduleReconnect(immediate = false): void {
-    if (this.stopped || !this.networkAvailable || pageHidden() || this.reconnecting || this.reconnectTimer !== null) return;
+    if (!this.canRedial() || this.reconnecting || this.reconnectTimer !== null) return;
     const delay = immediate ? 0 : this.reconnectBackoff.nextDelay(this.lastConnectCode);
     this.emit({ type: "reconnecting", message: immediate ? "正在重新连接" : `${Math.ceil(delay / 1000)} 秒后重连` });
     this.reconnectTimer = globalThis.setTimeout(async () => {
       this.reconnectTimer = null;
-      if (this.stopped || !this.networkAvailable || pageHidden()) return;
+      if (!this.canRedial()) return;
       this.reconnecting = true;
       this.reconnectRequested = false;
       try {
