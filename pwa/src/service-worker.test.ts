@@ -20,7 +20,7 @@ function loadURLSanitizer(): URLSanitizer {
 function loadShellStrategy(options: {
   cached: Response;
   fetchImpl: () => Promise<Response>;
-  setTimer?: (callback: () => void) => number;
+  setTimer?: (callback: () => void, ms: number) => number;
 }): ShellStrategy {
   const scope = { location: { origin: "https://pairfob.com" }, addEventListener: () => undefined };
   const caches = {
@@ -61,6 +61,30 @@ describe("notification service worker", () => {
     expect(worker).toContain("cacheShellResponse(request, response)");
     expect(worker).toContain('url.pathname.startsWith("/api/")');
     expect(worker).toContain('url.pathname === "/doc" || url.pathname.startsWith("/doc/")');
+  });
+
+  test("only a normal PWA reopen takes the short path and its update is kept alive", async () => {
+    for (const path of ["/pair", "/pair?_pairfob_refresh=test", "/", "/other"]) {
+      let grace = 0;
+      let finish!: (response: Response) => void;
+      const pending = new Promise<Response>(resolve => { finish = resolve; });
+      const background: Promise<unknown>[] = [];
+      const strategy = loadShellStrategy({
+        cached: new Response("usable"),
+        fetchImpl: () => pending,
+        setTimer: (callback, ms) => { grace = ms; callback(); return 1; },
+      });
+      const response = await strategy(
+        { waitUntil: task => background.push(task) },
+        new Request("https://pairfob.com" + path),
+        path.startsWith("/pair") ? "/pair" : "/",
+      );
+      expect(await response.text()).toBe("usable");
+      expect(grace).toBe(path === "/pair" ? 40 : 750);
+      expect(background).toHaveLength(1);
+      finish(new Response("updated"));
+      await Promise.all(background);
+    }
   });
 
   test("uses a fresh shell on a healthy network", async () => {

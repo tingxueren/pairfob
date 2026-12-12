@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DashboardAgentCard } from "../../../lib/dashboard";
-import { attentionForComputer, matchesAttention, type AttentionSource } from "./computer-attention";
+import { attentionForComputer, matchesAttention, summaryForComputer, type AttentionSource } from "./computer-attention";
 
 const row: DashboardAgentCard = {
   agent: "codex", hasAgent: true, status: "blocked", agentInstanceId: "one", paneId: "p",
@@ -15,6 +15,28 @@ function computer(agents: DashboardAgentCard[] = [row], overrides: Partial<Atten
 }
 
 describe("attention across computers", () => {
+  test("the compact counts follow the sheet without constructing titles, hints or proof", () => {
+    const source: AttentionSource = {
+      daemonId: "A", name: "Studio", current: true, credentialKey: "pair-A", sessionKey: "work", verifiedAt: 20,
+      agents: [
+        row, { ...row, paneId: "else", status: "done" }, { ...row, paneId: "pending", launchPending: true },
+        { ...row, paneId: "plain", hasAgent: false }, { ...row, paneId: "dup" }, { ...row, paneId: "dup" },
+        { ...row, paneId: "remote", workspaceId: "machine:other:space:w", terminalId: "other/term" },
+      ],
+    };
+    for (const verifiedAt of [0, 20]) for (const showRemote of [true, false]) {
+      const { targets, ...expected } = attentionForComputer({ ...source, verifiedAt }, { showRemote });
+      const agents = source.agents.map(agent => ({
+        ...agent, get paneLabel(): string { throw new Error("summary read title"); },
+        get agentInstanceId(): string { throw new Error("summary read proof"); },
+      }));
+      const summary = summaryForComputer({ ...source, verifiedAt, agents }, { showRemote });
+      expect(summary).toEqual(expected);
+      expect(summary.waiting + summary.finished).toBe(targets.length);
+      expect(summary).not.toHaveProperty("targets");
+    }
+  });
+
   test("unvisited computers stay unknown and an unverified projection exposes no targets", () => {
     expect(computer([row], { verifiedAt: 0 }).targets).toEqual([]);
     const pending = computer([row], { current: false });

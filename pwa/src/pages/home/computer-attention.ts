@@ -4,7 +4,10 @@ import { computerDisplayName } from "../../lib/computer-catalog";
 import { t } from "../../lib/i18n";
 import { clearBoardReturn } from "../../features/board/layout-store";
 import { switchComputer } from "../../features/computers/actions";
-import { attentionForComputer, matchesAttention, type AttentionTarget, type ComputerAttention } from "../../features/dashboard/model/computer-attention";
+import {
+  attentionForComputer, matchesAttention, summaryForComputer,
+  type AttentionSource, type AttentionTarget, type ComputerAttention, type ComputerSummary,
+} from "../../features/dashboard/model/computer-attention";
 import { computers, credential, currentDaemonId, currentHerdSession } from "../../features/computers/catalog-store";
 import { networkOnline, notificationTarget, pairingFragment, phase } from "../../features/connection/connection-store";
 import { heldDashboard, openPane } from "../../features/connection/controller";
@@ -15,7 +18,9 @@ import { listPolicy } from "../../features/settings/preferences-store";
 
 /** A passive projection. The parked rows come from the same held session
  * that switching would use. An unseen or evicted computer is unknown. */
-export function readComputerAttention(): ComputerAttention[] {
+function readComputers<T extends ComputerSummary>(
+  project: (source: AttentionSource, policy: ReturnType<typeof listPolicy>) => T,
+): T[] {
   const pairs = computers();
   const active = credential();
   if (!active || pairs.length < 2) return [];
@@ -29,7 +34,7 @@ export function readComputerAttention(): ComputerAttention[] {
     const stamp = current ? (same ? verifiedCatalogAt() : 0) : retained?.verifiedAt ?? 0;
     const verifiedAt = source?.snapshotLoaded && stamp > 0 && stamp <= now ? stamp : 0;
     const runtime = current ? runtimeStore.get() : retained?.identity;
-    return attentionForComputer({
+    return project({
       current,
       daemonId: pair.daemonId,
       name: computerDisplayName(pair, runtime?.herdHost),
@@ -50,6 +55,14 @@ export function readComputerAttention(): ComputerAttention[] {
     if (repeated.has(row.name)) row.name += " #" + (sorted.indexOf(row.daemonId) + 1);
   }
   return rows.sort((a, b) => Number(b.current) - Number(a.current));
+}
+
+export function readComputerSummaries(): ComputerSummary[] {
+  return readComputers(summaryForComputer);
+}
+
+export function readComputerAttention(): ComputerAttention[] {
+  return readComputers(attentionForComputer);
 }
 
 let latest = 0;

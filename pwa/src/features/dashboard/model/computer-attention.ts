@@ -26,16 +26,21 @@ export type ComputerAttention = {
   targets: AttentionTarget[];
 };
 
+export type ComputerSummary = Omit<ComputerAttention, "targets">;
+
 export type AttentionSource = Pick<ComputerAttention, "daemonId" | "name" | "current" | "credentialKey" | "sessionKey" | "verifiedAt"> & {
   agents: readonly DashboardAgentCard[];
 };
 
-export function attentionForComputer(source: AttentionSource, policy: ListPolicy): ComputerAttention {
+/** Only the open sheet and a navigation recheck need titles, hints and proof.
+ * The persistent overview uses the same eligibility rules for counts alone. */
+function collect(source: AttentionSource, policy: ListPolicy, targets?: AttentionTarget[]): ComputerSummary {
   const { agents, ...computer } = source;
-  const targets: AttentionTarget[] = [];
+  let waiting = 0;
+  let finished = 0;
   if (computer.verifiedAt > 0) {
     const visible = visibleListAgents(agents, policy);
-    const hints = paneHints(visible);
+    let hints: Map<string, string> | undefined;
     const seen = new Set<string>();
     const repeated = new Set<string>();
     for (const row of agents) {
@@ -45,6 +50,10 @@ export function attentionForComputer(source: AttentionSource, policy: ListPolicy
     for (const row of visible) {
       const kind = herdNeedsReader(row);
       if (!kind || row.launchPending || !row.paneId || repeated.has(row.paneId)) continue;
+      if (kind === "blocked") waiting++;
+      else finished++;
+      if (!targets) continue;
+      hints ??= paneHints(visible);
       const title = agentTitle(row, "flat");
       const place = [...new Set([hints.get(row.paneId), row.workspaceLabel].filter(Boolean))].join(" · ");
       // An address alone can be reused. Bind the occupant and the particular
@@ -57,9 +66,18 @@ export function attentionForComputer(source: AttentionSource, policy: ListPolicy
       targets.push({ paneId: row.paneId, title, place, agent: row.agent, kind, proof });
     }
   }
+  return { ...computer, waiting, finished };
+}
+
+export function summaryForComputer(source: AttentionSource, policy: ListPolicy): ComputerSummary {
+  return collect(source, policy);
+}
+
+export function attentionForComputer(source: AttentionSource, policy: ListPolicy): ComputerAttention {
+  const targets: AttentionTarget[] = [];
+  const summary = collect(source, policy, targets);
   targets.sort((a, b) => Number(a.kind === "done") - Number(b.kind === "done"));
-  const waiting = targets.filter(item => item.kind === "blocked").length;
-  return { ...computer, targets, waiting, finished: targets.length - waiting };
+  return { ...summary, targets };
 }
 
 export function matchesAttention(

@@ -1,6 +1,6 @@
 import { ChevronRight, Clock3, Monitor } from "lucide-react";
 import { useSyncExternalStore } from "react";
-import type { ComputerAttention } from "../../features/dashboard/model/computer-attention";
+import type { ComputerSummary } from "../../features/dashboard/model/computer-attention";
 import { computersStore } from "../../features/computers/catalog-store";
 import { connectionStore, networkOnline } from "../../features/connection/connection-store";
 import { runtimeStore } from "../../features/connection/runtime-store";
@@ -11,7 +11,7 @@ import { t } from "../../lib/i18n";
 import { MenuChoice, MenuSection, showActionSheet, type ActionSheetController } from "../../shared/ui/overlay";
 import { AgentAvatar, Button } from "../../shared/ui/primitives";
 import { createDomainUpdates, useDomainUpdates } from "../domain-updates";
-import { followComputerAttention, readComputerAttention } from "./computer-attention";
+import { followComputerAttention, readComputerAttention, readComputerSummaries } from "./computer-attention";
 
 const updates = createDomainUpdates([
   { store: computersStore }, { store: connectionStore }, { store: runtimeStore },
@@ -19,13 +19,13 @@ const updates = createDomainUpdates([
   { store: preferencesStore, keyOf: state => Number((state as { showRemote: boolean }).showRemote) },
 ]);
 
-function useComputers() {
+function useComputers<T>(read: () => T): T {
   useDomainUpdates(updates);
   useSyncExternalStore(subscribeCatalogProof, verifiedCatalogAt);
-  return readComputerAttention();
+  return read();
 }
 
-function summary(row: ComputerAttention): string {
+function summary(row: ComputerSummary): string {
   if (!row.verifiedAt) return t("inbox.unknown");
   return [
     row.waiting && t("inbox.waiting", { n: row.waiting }),
@@ -33,7 +33,7 @@ function summary(row: ComputerAttention): string {
   ].filter(Boolean).join(" · ") || t("inbox.clear");
 }
 
-function stamp(row: ComputerAttention): string {
+function stamp(row: ComputerSummary): string {
   if (!row.verifiedAt) return t("inbox.unknown");
   const date = new Date(row.verifiedAt);
   const two = (n: number) => String(n).padStart(2, "0");
@@ -42,7 +42,7 @@ function stamp(row: ComputerAttention): string {
 }
 
 function ComputerList({ modal }: { modal: ActionSheetController }) {
-  const rows = useComputers();
+  const rows = useComputers(readComputerAttention);
   return <>
     {rows.map(row => (
       <MenuSection key={row.daemonId} title={row.name + (row.current ? " · " + t("inbox.current") : "")}>
@@ -76,7 +76,7 @@ function openInbox(): void {
 /** One button outside the sticky header. Keep local read-all scoped to the
  * active list and leave the rest of the screen available when scrolling. */
 export function AllComputers() {
-  const rows = useComputers();
+  const rows = useComputers(readComputerSummaries);
   if (!rows.length) return null;
   const cached = rows.some(row => !row.current && row.verifiedAt);
   return <Button className={cached ? "all-computers" : "all-computers is-compact"} aria-haspopup="dialog" onClick={openInbox}>

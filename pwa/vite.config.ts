@@ -47,6 +47,14 @@ export default defineConfig({
       ? {}
       : {
           rollupOptions: {
+            output: {
+              manualChunks: {
+                "origin-request": [resolve(__dirname, "src/lib/origin-request.ts")],
+                // Keep stable bytes reusable across app-only deployments.
+                "ui-runtime": ["react", "react-dom/client", "react/jsx-runtime"],
+                "language": [resolve(__dirname, "src/lib/i18n.ts")],
+              },
+            },
             input: {
               index: resolve(__dirname, "index.html"),
               demo: resolve(__dirname, "demo.html"),

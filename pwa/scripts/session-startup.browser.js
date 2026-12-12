@@ -18,7 +18,13 @@ function serverFor(state) {
     const path = new URL(request.url, "http://127.0.0.1").pathname;
     if (state.failure === "offline") return request.socket.destroy();
     if (path === "/api/config") {
-      response.writeHead(200, { "Content-Type": "application/json" });
+      state.configReads++;
+      state.unblock?.();
+      response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      if (state.failure === "config-body") {
+        response.write('{"protocol":');
+        return;
+      }
       return response.end(JSON.stringify({ protocol: 2, build: "local-test", p2p: false }));
     }
     const file = path === "/pair" || path === "/" ? "index.html" : path.slice(1);
@@ -34,6 +40,11 @@ function serverFor(state) {
     try { content = readFileSync(new URL(file, directory)); }
     catch { return response.writeHead(404).end(); }
     response.writeHead(200, { "Content-Type": mime[extname(file)], "Cache-Control": "no-store" });
+    // A real request must begin before the rest of the application's code can run.
+    if (path === state.entry && !state.configReads) {
+      state.unblock = () => { state.unblock = null; response.end(content); };
+      return;
+    }
     response.end(content);
   });
   server.on("upgrade", (_, socket) => socket.destroy());
@@ -68,16 +79,28 @@ const ready = () => performance.getEntriesByName("pairfob:connected-ready").leng
 async function exercise(page, origin, state, failure) {
   state.failure = null;
   state.reads = 0;
-  page.setDefaultTimeout(15000);
+  state.configReads = 0;
+  page.setDefaultTimeout(18000);
   await page.goto(origin + "/pair", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => navigator.serviceWorker?.controller &&
     performance.getEntriesByName("pairfob:connect-interactive").length);
   assert.equal(state.reads, 0, "unpaired startup must stay lazy");
+  assert.equal(state.configReads, 1, "the app must claim the early request exactly once");
   await seedComputer(page, origin);
   state.failure = failure;
   await page.reload({ waitUntil: "domcontentloaded" });
   const start = await page.evaluate(() => performance.timeOrigin);
-  if (failure) {
+  if (failure === "config-body") {
+    const recovery = page.locator('.boot-recovery[data-block="origin"]');
+    await recovery.waitFor();
+    assert.equal(state.configReads, 2, "one fresh request on reopen");
+    assert.equal(await page.locator(".pair-code-input").count(), 0);
+    assert.equal(await page.evaluate(() => performance.getEntriesByName("pairfob:session-establish-start").length), 0);
+    state.failure = null;
+    await recovery.locator(".btn").first().click();
+    await page.waitForFunction(() => performance.getEntriesByName("pairfob:session-establish-start").length);
+    assert.equal(state.configReads, 3, "the retry must reach the network");
+  } else if (failure) {
     const recovery = page.locator('.boot-recovery[data-block="session-files"]');
     await recovery.waitFor();
     assert.equal(await page.evaluate(ready), false);
@@ -107,12 +130,14 @@ export async function sessionStartup(browser, profile = {}) {
   const style = paths.find(path => path.endsWith(".css"));
   const dependency = paths.find(path => path !== script && path.endsWith(".js"));
   assert.ok(script && style && dependency);
-  const state = { urls: new Set(paths), script, style };
+  const entry = html.match(/<script type="module" crossorigin src="(\/assets\/index-[^"]+\.js)"/)?.[1];
+  assert.ok(entry && html.includes("data-pairfob-origin"), "build with the ordered config module first");
+  const state = { urls: new Set(paths), script, style, entry };
   const server = serverFor(state);
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
-    for (const failure of [null, script, "offline", style, dependency, "portal"]) {
+    for (const failure of [null, script, "offline", style, dependency, "portal", "config-body"]) {
       const context = await browser.newContext({ ...profile, serviceWorkers: "allow" });
       try { await exercise(await context.newPage(), origin, state, failure); }
       catch (cause) { throw new Error(`Session startup failed (${failure ?? "healthy"})`, { cause }); }

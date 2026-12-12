@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assetGraph, connectedAssets } from "./build-asset-manifest";
+import { assetGraph, connectedAssets, scheduleOriginRequest } from "./build-asset-manifest";
 
 test("the session hint adds only new static scripts and styles to the startup closure", () => {
   const key = "src/app/connected-runtime.ts";
@@ -43,4 +43,22 @@ test("the icon faces are cacheable files that no chunk waits for", () => {
   expect(graph.startup).toEqual(["/assets/app-a.css", "/assets/app-a.js"]);
   expect(graph.chunks["/assets/session-c.js"]).toEqual(["/assets/app-a.css", "/assets/app-a.js", "/assets/session-c.js"]);
   expect(graph.chunks[`/${face}`]).toEqual([`/${face}`]);
+});
+
+test("the config module runs before index with one hashed URL, inside the startup graph", () => {
+  const src = "/assets/origin-request-A_bc-123.js";
+  const entry = '<script type="module" crossorigin src="/assets/main-app.js"></script>';
+  const preload = '<link rel="modulepreload" crossorigin href="' + src + '">';
+  const page = "<head>" + entry + preload + "</head>";
+  const result = scheduleOriginRequest(page, [src]);
+  expect(result.indexOf("data-pairfob-origin")).toBeGreaterThan(0);
+  expect(result.indexOf("data-pairfob-origin")).toBeLessThan(result.indexOf(entry));
+  expect(result.split(src)).toHaveLength(2);
+  expect(result).not.toContain("async");
+  expect(result).not.toContain("/api/config");
+  expect(scheduleOriginRequest(result, [src])).toBe(result);
+  expect(scheduleOriginRequest(entry, [])).toBe(entry); // native
+  expect(scheduleOriginRequest(page, ["https://other.test" + src])).toBe(page);
+  expect(() => scheduleOriginRequest(entry, [src])).toThrow();
+  expect(() => scheduleOriginRequest(preload, [src])).toThrow();
 });

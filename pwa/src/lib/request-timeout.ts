@@ -1,41 +1,19 @@
 import { t } from "./i18n.ts";
 import { ProtocolError } from "./protocol/errors.ts";
+import { beforeRequestDeadline, RequestDeadlineExceeded, type FetchLike, type RequestOptions } from "./request-deadline.ts";
 
-export const HTTP_REQUEST_TIMEOUT_MS = 12_000;
+export { HTTP_REQUEST_TIMEOUT_MS, type FetchLike } from "./request-deadline.ts";
 
-export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-
-/**
- * Give small control-plane requests a real deadline while preserving a caller's
- * cancellation signal. AbortSignal.any is deliberately avoided for older iOS.
- */
 export async function fetchWithTimeout(
   fetchImpl: FetchLike,
   input: RequestInfo | URL,
   init: RequestInit = {},
-  options: { timeoutMs?: number; signal?: AbortSignal } = {},
+  options: RequestOptions = {},
 ): Promise<Response> {
-  const controller = new AbortController();
-  const callerSignal = options.signal;
-  if (callerSignal?.aborted) throw callerSignal.reason ?? new DOMException("Aborted", "AbortError");
-
-  let timedOut = false;
-  const onCallerAbort = () => controller.abort(callerSignal?.reason);
-  callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
-  const timer = globalThis.setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, options.timeoutMs ?? HTTP_REQUEST_TIMEOUT_MS);
-
   try {
-    const response = await fetchImpl(input, { ...init, signal: controller.signal });
-    if (timedOut) throw new ProtocolError("timeout", t("err.timeoutNetwork"));
-    return response;
+    return await beforeRequestDeadline(signal => fetchImpl(input, { ...init, signal }), options);
   } catch (error) {
-    if (timedOut) throw new ProtocolError("timeout", t("err.timeoutNetwork"));
+    if (error instanceof RequestDeadlineExceeded) throw new ProtocolError("timeout", t("err.timeoutNetwork"));
     throw error;
-  } finally {
-    clearTimeout(timer);
-    callerSignal?.removeEventListener("abort", onCallerAbort);
   }
 }

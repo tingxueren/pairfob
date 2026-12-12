@@ -4,8 +4,11 @@ const PREF = "pairfob-pref";
 const NOTIFY_DIAGNOSTICS = "pairfob-notification-diagnostics-v1";
 const NOTIFY_LOG = "/__pairfob_notification_diagnostics__";
 const NOTIFY_RESOLVED = "pairfob-notification-resolved-v1";
-const SHELL = ["/", "/pair", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
+const SHELL = ["/pair", "/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
 const SHELL_NETWORK_GRACE_MS = 750;
+// Give a local relay one short turn. A normal reopen should not pay a mobile
+// round trip before starting the already installed application.
+const PAIR_REOPEN_GRACE_MS = 40;
 
 // Content-free evidence survives a worker restart and is exported by Settings.
 // Storage work never gates focus/navigation, whose user activation is short-lived.
@@ -93,20 +96,22 @@ function graphPath(html) {
 async function restoreAssetGraphs() {
   if (!graphRead) graphRead = (async () => {
     const cache = await caches.open(CACHE);
-    for (const request of await cache.keys()) {
-      if (!/\/assets\/pwa-assets-[0-9a-f]{16}\.json$/.test(request.url)) continue;
+    await Promise.all((await cache.keys()).map(async request => {
+      if (!/\/assets\/pwa-assets-[0-9a-f]{16}\.json$/.test(request.url)) return;
       try { readAssetGraph(await (await cache.match(request)).json()); } catch { /* A corrupt graph cannot authorize dependencies. */ }
-    }
+    }));
   })();
   await graphRead;
 }
 async function precacheShell() {
-  for (const path of SHELL) {
+  // The app document, marketing site and icons are independent. Installation
+  // still requires all of them and the complete startup graph.
+  await Promise.all(SHELL.map(async path => {
     const response = await fetch(path);
     if (!response.ok) throw new Error("Shell unavailable");
     if (path === "/" || path === "/pair") await cacheShellResponse(path, response);
     else await cacheSuccessful(path, response);
-  }
+  }));
 }
 
 self.addEventListener("install", (event) => {
@@ -129,21 +134,71 @@ async function cacheSuccessful(request, response) {
   return response;
 }
 
-async function cacheShellResponse(request, response) {
+function pairDocument(path) {
+  return path === "/pair" || path === "/pair/" || path === "/pair.html";
+}
+
+function sessionAssetPaths(html) {
+  const hint = html.match(/<meta name="pairfob-connected-assets" content="([^"]+)"\s*\/>/)?.[1];
+  const files = hint ? hint.split(/\s+/) : [];
+  return files.every(file => assetPath(file) && /\.(?:css|js)$/.test(file)) ? files : [];
+}
+
+// A background update must not turn an offline-ready session into a page
+// that only has the pairing screen. Carry over exactly the previously used
+// tier. No credential access, speculative feature downloads or API caching.
+async function usedSessionAssets(cache, graphURL, graph, html) {
+  const installed = await cache.match("/pair");
+  if (!installed) return [];
+  const before = await installed.text();
+  if (graphPath(before) === graphURL) return [];
+  const previous = sessionAssetPaths(before);
+  if (!previous.length) return [];
+  const ready = await Promise.all(previous.map(async file => usableAsset(file, await cache.match(file))));
+  if (!ready.every(Boolean)) return [];
+
+  const files = sessionAssetPaths(html);
+  const complete = files.some(file => {
+    const deps = graph.chunks[file]?.filter(path => !graph.startup.includes(path) && /\.(?:css|js)$/.test(path));
+    return file.endsWith(".js") && deps?.length === files.length && deps.every(path => files.includes(path));
+  });
+  if (!complete) throw new Error("Session graph unavailable");
+  return files;
+}
+
+async function cacheShellResponse(request, response, current = () => true) {
   if (!response.ok || response.type !== "basic") return response;
   const cache = await caches.open(CACHE);
   const html = await response.clone().text();
   const assets = new Set(shellAssetPaths(html));
   const graphURL = graphPath(html);
+  const url = new URL(typeof request === "string" ? request : request.url, self.location.origin);
+  const path = url.pathname;
+  if (pairDocument(path) && (!graphURL || response.status !== 200 || !response.headers.get("content-type")?.includes("text/html"))) {
+    throw new Error("App shell unavailable");
+  }
   if (graphURL) {
-    const graphResponse = await caches.match(graphURL) || await fetch(graphURL);
+    const saved = await cache.match(graphURL);
+    const graphResponse = saved || await caches.match(graphURL) || await fetch(graphURL);
     if (!graphResponse.ok || graphResponse.type !== "basic") throw new Error("Asset graph unavailable");
-    for (const file of readAssetGraph(await graphResponse.clone().json())) assets.add(file);
-    await cache.put(graphURL, graphResponse);
+    const graph = await graphResponse.clone().json();
+    const startup = readAssetGraph(graph);
+    if (pairDocument(path)) {
+      const entry = [...html.matchAll(/<script\b[^>]*\bsrc=["'](\/assets\/[^"']+\.js)["'][^>]*>/g)]
+        .find(([tag]) => !tag.includes("data-pairfob-origin"))?.[1];
+      if (!entry || !startup.includes(entry) || !startup.every(file => graph.chunks[entry]?.includes(file))) {
+        throw new Error("App entry unavailable");
+      }
+      if (path === "/pair" && !url.search) {
+        for (const file of await usedSessionAssets(cache, graphURL, graph, html)) assets.add(file);
+      }
+    }
+    for (const file of startup) assets.add(file);
+    if (!saved) await cache.put(graphURL, graphResponse);
   }
   // Publish HTML only once all files required to start THAT build are available.
-  await Promise.all([...assets].map(cacheAsset));
-  await cache.put(request, response.clone());
+  await Promise.all([...assets].map(file => cacheAsset(file, cache)));
+  if (current()) await cache.put(request, response.clone());
   return response;
 }
 
@@ -158,10 +213,9 @@ function usableAsset(path, response) {
   return path.endsWith(".css") ? mime === "text/css" : /^(?:application|text)\/(?:javascript|ecmascript)$/.test(mime);
 }
 
-async function cacheAsset(request) {
+async function cacheAsset(request, cache) {
   const url = new URL(typeof request === "string" ? request : request.url, self.location.origin);
   const key = url.href;
-  const cache = await caches.open(CACHE);
   const current = await cache.match(request);
   if (usableAsset(url.pathname, current)) return current;
   const previous = await caches.match(request);
@@ -184,10 +238,11 @@ async function cacheAsset(request) {
 async function cacheFirst(request) {
   const path = new URL(typeof request === "string" ? request : request.url, self.location.origin).pathname;
   try {
-    await restoreAssetGraphs();
-    // Await static imports and CSS together. No dynamic children are prefetched.
-    await Promise.all((chunkDependencies.get(path) || [path]).map(cacheAsset));
-    return await cacheAsset(request);
+    const [cache] = await Promise.all([caches.open(CACHE), restoreAssetGraphs()]);
+    // Read the requested body once, alongside its static imports and CSS.
+    const dependencies = (chunkDependencies.get(path) || []).filter(file => file !== path);
+    const [body] = await Promise.all([cacheAsset(request, cache), ...dependencies.map(file => cacheAsset(file, cache))]);
+    return body;
   } catch (error) {
     // A full cache can still serve a live page. Shell publication uses
     // cacheAsset directly and still requires every startup file to be saved.
@@ -198,20 +253,31 @@ async function cacheFirst(request) {
   }
 }
 
+let lastReopen = 0;
 async function shellNetworkFirst(event, request, fallback) {
+  // Explicit update URLs have their own primed cache entry. Keep their normal
+  // grace period and never let them replace the canonical offline document.
+  const url = new URL(request.url);
+  const reopen = url.pathname === "/pair" && !url.search;
+  const generation = reopen ? ++lastReopen : 0;
+  // Start revalidation alongside storage. When two tabs reopen together only
+  // the latest request may publish, even if the first network reply is late.
+  const network = fetch(request).then(response => reopen
+    ? cacheShellResponse(request, response, () => generation === lastReopen)
+    : cacheShellResponse(request, response)).catch(() => null);
+  event.waitUntil(network);
   const cache = await caches.open(CACHE);
   const cached = await cache.match(request) || await cache.match(fallback)
     || await caches.match(request) || await caches.match(fallback);
   // Cache referenced hashed assets before publishing a newer HTML shell, so an
   // offline load never observes a half-updated app version.
-  const network = fetch(request).then((response) => cacheShellResponse(request, response));
-  if (!cached) return network.catch(() => Response.error());
+  if (!cached) return (await network) || Response.error();
   let timer;
-  const grace = new Promise((resolve) => { timer = setTimeout(() => resolve(null), SHELL_NETWORK_GRACE_MS); });
-  const fresh = await Promise.race([network.catch(() => null), grace]);
+  const wait = reopen ? PAIR_REOPEN_GRACE_MS : SHELL_NETWORK_GRACE_MS;
+  const grace = new Promise((resolve) => { timer = setTimeout(() => resolve(null), wait); });
+  const fresh = await Promise.race([network, grace]);
   clearTimeout(timer);
   if (fresh?.ok) return fresh;
-  event.waitUntil(network.catch(() => undefined));
   return cached;
 }
 
@@ -357,8 +423,7 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname === "/dl/VERSION") return;
   if (request.mode === "navigate") {
     // Only pairing documents may inherit the cached QR-worker CSP exception.
-    const pairDocument = ["/pair", "/pair/", "/pair.html"].includes(url.pathname);
-    const fallback = pairDocument ? "/pair" : "/";
+    const fallback = pairDocument(url.pathname) ? "/pair" : "/";
     event.respondWith(shellNetworkFirst(event, request, fallback));
     return;
   }

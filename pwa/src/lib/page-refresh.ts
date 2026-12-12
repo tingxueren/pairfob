@@ -13,7 +13,7 @@ export async function preparePageRefresh(currentURL: string, signal: AbortSignal
     throw new Error("Page unavailable");
   }
   const html = new DOMParser().parseFromString(await response.text(), "text/html");
-  if (!html.querySelector('script[type="module"][src]')) throw new Error("App entry unavailable");
+  if (!html.querySelector('script[type="module"][src]:not([data-pairfob-origin])')) throw new Error("App entry unavailable");
   const assets = new Set<string>();
   for (const node of html.querySelectorAll('script[src], link[rel="stylesheet"][href], link[rel="modulepreload"][href]')) {
     const asset = new URL(node.getAttribute("src") || node.getAttribute("href")!, url);

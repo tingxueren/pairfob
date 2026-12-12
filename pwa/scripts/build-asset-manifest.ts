@@ -25,6 +25,22 @@ export function connectedAssets(manifest: BuildManifest): string[] {
     });
 }
 
+/**
+ * Run an existing, independently loadable static import as soon as it arrives.
+ * The module map shares it with index. A fetch preload can issue two no-store
+ * requests in WebKit. Native builds have no such chunk.
+ */
+export function scheduleOriginRequest(html: string, startup: string[]): string {
+  const src = startup.find(path => /^\/assets\/origin-request-[a-zA-Z0-9_-]+\.js$/.test(path));
+  if (!src || html.includes("data-pairfob-origin")) return html;
+  const preload = `<link rel="modulepreload" crossorigin href="${src}">`;
+  const entry = '<script type="module"';
+  if (!html.includes(preload) || !html.includes(entry)) throw new Error("Missing origin request preload or entry");
+  // Ordered modules let WebKit run the small one before the shared importer.
+  const script = `<script type="module" crossorigin data-pairfob-origin src="${src}"></script>`;
+  return html.replace(preload, "").replace(entry, `${script}\n    ${entry}`);
+}
+
 export async function writeAssetManifest(directory: string): Promise<string> {
   const manifest = JSON.parse(await readFile(resolve(directory, ".vite/manifest.json"), "utf8"));
   const graph = assetGraph(manifest);
@@ -41,7 +57,8 @@ export async function writeAssetManifest(directory: string): Promise<string> {
     `<meta name="pairfob-assets" content="${url}" />`,
     `<meta name="pairfob-connected-assets" content="${connectedAssets(manifest).join(" ")}" />`,
   ];
-  await writeFile(index, html.replace("</head>", `  ${hints.join("\n    ")}\n  </head>`));
+  const scheduled = scheduleOriginRequest(html, graph.startup);
+  await writeFile(index, scheduled.replace("</head>", `  ${hints.join("\n    ")}\n  </head>`));
   return url;
 }
 

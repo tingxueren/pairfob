@@ -98,6 +98,7 @@ test("offline, bad shells, failed assets and cancellation never produce a naviga
     async () => new Response("error", { status: 503 }),
     async () => new Response(shell),
     async () => html("<h1>Not the app</h1>"),
+    async () => html('<script type="module" data-pairfob-origin src="/assets/origin-request-test.js"></script>'),
     async (url: string) => new URL(url).pathname === "/pair" ? html() : new Response("missing", { status: 404 }),
   ]) {
     globalThis.fetch = response as typeof fetch;

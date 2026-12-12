@@ -18,6 +18,14 @@ function basic(body: string, type = "text/html"): Response {
   Object.defineProperty(response, "type", { value: "basic" });
   return response;
 }
+// Response.clone() in the test runtime loses the synthetic own property.
+// A same-origin browser cache retains its basic response type.
+function stored(response?: Response): Response | undefined {
+  if (!response) return;
+  const copy = response.clone();
+  Object.defineProperty(copy, "type", { value: response.type });
+  return copy;
+}
 function harness(quota = false) {
   const cached = new Map<string, Response>();
   const previous = new Map<string, Response>();
@@ -28,10 +36,10 @@ function harness(quota = false) {
   const requests: string[] = [];
   const key = (request: string | Request) => new URL(typeof request === "string" ? request : request.url, origin).pathname;
   const cache = {
-    match: async (request: string | Request) => cached.get(key(request))?.clone(),
+    match: async (request: string | Request) => stored(cached.get(key(request))),
     put: async (request: string | Request, response: Response) => {
       if (quota && key(request).endsWith(".js")) throw new DOMException("Full", "QuotaExceededError");
-      cached.set(key(request), response.clone());
+      cached.set(key(request), stored(response)!);
     },
     keys: async () => [...cached.keys()].map(path => new Request(origin + path)),
   };
@@ -45,7 +53,7 @@ function harness(quota = false) {
   };
   const scope = { location: { origin }, addEventListener() {} };
   const stores = { open: async () => cache, match: async (request: string | Request) =>
-    (cached.get(key(request)) ?? previous.get(key(request)))?.clone() };
+    stored(cached.get(key(request)) ?? previous.get(key(request))) };
   const create = () => new Function("self", "caches", "fetch", `${source}\nreturn { cacheShellResponse, cacheFirst, readAssetGraph };`)(scope, stores, read) as {
     cacheShellResponse(request: string, response: Response): Promise<Response>;
     cacheFirst(request: Request): Promise<Response>;
@@ -141,4 +149,67 @@ test("an icon face is cached when a page first asks for it, and served offline a
   h.network.clear();
   expect(await (await h.create().cacheFirst(new Request(origin + face))).text()).toBe("glyphs");
   expect(h.requests.filter(path => path === face)).toEqual([face]);
+});
+
+test("a portal or a lone small config module cannot displace a working app", async () => {
+  const h = harness();
+  const worker = h.create();
+  h.cached.set("/pair", basic("complete"));
+  for (const body of [
+    "<html>Log in</html>",
+    html.replace("<script ", "<script data-pairfob-origin "),
+    html.replace("/assets/app-a.js", "/assets/unlisted.js"),
+    html.replace("<script ", "<link "),
+  ]) {
+    await expect(worker.cacheShellResponse("/pair", basic(body))).rejects.toThrow();
+    expect(await h.cached.get("/pair")!.clone().text()).toBe("complete");
+  }
+});
+
+const sessionHTML = html + '<meta name="pairfob-connected-assets" content="/assets/session-c.js /assets/session-c.css" />';
+const installedHTML = sessionHTML.replace("0123456789abcdef", "1111111111111111").replaceAll("session-c", "session-old");
+
+test("a fresh install or incomplete earlier session never preloads session files", async () => {
+  for (const previous of [false, true]) {
+    const h = harness();
+    if (previous) {
+      h.cached.set("/pair", basic(installedHTML));
+      h.cached.set("/assets/session-old.js", basic("old", "text/javascript"));
+    }
+    await h.create().cacheShellResponse("/pair", basic(sessionHTML));
+    expect(h.requests).not.toContain("/assets/session-c.js");
+    expect(h.requests).not.toContain("/assets/session-c.css");
+  }
+});
+
+test("a prepared session stays available offline across a background deployment", async () => {
+  const h = harness();
+  const worker = h.create();
+  h.cached.set("/pair", basic(installedHTML));
+  h.cached.set("/assets/session-old.js", basic("old", "text/javascript"));
+  h.cached.set("/assets/session-old.css", basic("old css", "text/css"));
+  h.network.delete("/assets/session-c.css");
+  await expect(worker.cacheShellResponse("/pair", basic(sessionHTML))).rejects.toThrow();
+  expect(await h.cached.get("/pair")!.clone().text()).toBe(installedHTML);
+  h.network.set("/assets/session-c.css", "style");
+  await worker.cacheShellResponse("/pair", basic(sessionHTML));
+  h.network.clear();
+  const offline = h.create();
+  expect(await h.cached.get("/pair")!.clone().text()).toBe(sessionHTML);
+  expect(await (await offline.cacheFirst(new Request(origin + "/assets/session-c.js"))).text()).toBe("session");
+  expect(await (await offline.cacheFirst(new Request(origin + "/assets/session-c.css"))).text()).toBe("style");
+});
+
+test("an incomplete or out-of-graph session hint cannot authorize update requests", async () => {
+  const h = harness();
+  h.cached.set("/pair", basic(installedHTML));
+  h.cached.set("/assets/session-old.js", basic("old", "text/javascript"));
+  h.cached.set("/assets/session-old.css", basic("old css", "text/css"));
+  const worker = h.create();
+  for (const hint of ["", "/api/config", "/assets/session-c.js", "/assets/other.js", "https://elsewhere.test/a.js"]) {
+    const next = sessionHTML.replace("/assets/session-c.js /assets/session-c.css", hint);
+    await expect(worker.cacheShellResponse("/pair", basic(next))).rejects.toThrow("Session graph");
+    expect(await h.cached.get("/pair")!.clone().text()).toBe(installedHTML);
+  }
+  expect([...new Set(h.requests)]).toEqual([graphURL]);
 });

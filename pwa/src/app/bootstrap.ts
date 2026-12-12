@@ -183,6 +183,9 @@ export function startApplication(): () => void {
   bootRetryDelay = 1500;
   releases.push(bindBootRecovery({ retry: retryBlockedBoot, pairAnyway: pairDespiteSavedComputers }));
   try {
+    // IndexedDB can wake its storage process while the page initializes.
+    // The catalog's lifetime check still owns publication after a restart.
+    const catalogRead = readBootCatalog(generation);
     hydrateApplicationState();
     initI18n();
     // Before the first commit: the palette is part of the first frame a reader sees.
@@ -252,7 +255,7 @@ export function startApplication(): () => void {
     // keeps the latest press for the overlay layer to read.
     releases.push(bindOverlayOrigin(document));
     registerServiceWorkerAfterLoad(signal);
-    void boot(generation, configRead);
+    void boot(generation, { configRead, catalogRead });
     return stop;
   } catch (error) {
     stop();
@@ -358,7 +361,15 @@ function bindResponsiveLayout(signal: AbortSignal): void {
   }
 }
 
-async function boot(generation: number, firstConfigRead?: Promise<ConfigRead>): Promise<void> {
+function readBootCatalog(generation: number): Promise<boolean> {
+  return reloadCatalog({ loadCatalog, origin: relayOrigin }, { shouldApply: () => generation === bootGeneration })
+    .then(() => true, () => false);
+}
+
+async function boot(generation: number, first?: {
+  configRead: Promise<ConfigRead>;
+  catalogRead: Promise<boolean>;
+}): Promise<void> {
   if (generation !== bootGeneration) return;
   clearBootRetry();
   setBootBlocked(null);
@@ -369,12 +380,10 @@ async function boot(generation: number, firstConfigRead?: Promise<ConfigRead>): 
   // The catalog is local: read it beside the origin config, so a network
   // failure can never hide saved computers behind the pairing page. The config
   // read always runs: it, not the browser's offline hint, decides reachability.
-  const configRead = firstConfigRead ?? readOriginConfig();
-  try {
-    await reloadCatalog({ loadCatalog, origin: relayOrigin }, { shouldApply: () => generation === bootGeneration });
-    if (generation !== bootGeneration) return;
-  } catch {
-    if (generation !== bootGeneration) return;
+  const configRead = first?.configRead ?? readOriginConfig();
+  const available = await (first?.catalogRead ?? readBootCatalog(generation));
+  if (generation !== bootGeneration) return;
+  if (!available) {
     // A suspended browser's storage service can fail independently of the
     // network. Never interpret that as an empty catalog or ask to pair again.
     trackBoot({ result: "storage_unavailable", extra: "boot" });
@@ -488,7 +497,7 @@ function registerServiceWorkerAfterLoad(signal: AbortSignal): void {
     const timer = window.setTimeout(() => {
       const onPair = location.pathname === "/pair" || location.pathname.startsWith("/pair/");
       void navigator.serviceWorker.register("/sw.js", { scope: onPair ? "/pair" : "/" }).catch(() => undefined);
-    }, 1_000);
+    }, navigator.serviceWorker.controller ? 1_000 : 0);
     signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
   };
   if (document.readyState === "complete") register();

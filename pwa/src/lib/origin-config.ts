@@ -1,4 +1,6 @@
 import { t } from "./i18n.ts";
+import { requestOriginConfig } from "./origin-request.ts";
+import { RequestDeadlineExceeded } from "./request-deadline.ts";
 import { ProtocolError } from "./protocol/errors.ts";
 import type { MuxProtocol } from "./protocol/mux.ts";
 import { fetchWithTimeout, type FetchLike } from "./request-timeout.ts";
@@ -34,16 +36,16 @@ export async function loadOriginConfig(
   fetchImpl: FetchLike = fetch,
   origin: string = relayOrigin(),
 ): Promise<OriginConfig> {
-  let response: Response;
+  let body: string;
   try {
-    response = await fetchWithTimeout(fetchImpl, relayURLFor(origin, "/api/config"), { cache: "no-store" });
+    body = await requestOriginConfig(fetchImpl, origin);
   } catch (error) {
+    if (error instanceof RequestDeadlineExceeded) throw new ProtocolError("timeout", t("err.timeoutNetwork"));
     if (error instanceof ProtocolError) throw error;
     throw new ProtocolError("bad_relay", t("err.originRead"));
   }
-  if (!response.ok) throw new ProtocolError("bad_relay", t("err.originRead"));
   try {
-    return parseOriginConfig(await response.json());
+    return parseOriginConfig(JSON.parse(body));
   } catch (error) {
     if (error instanceof ProtocolError) throw error;
     throw new ProtocolError("bad_message", t("err.originShape"));

@@ -91,6 +91,36 @@ afterEach(async () => {
   happy.happyDOM.setWindowSize({ width: 390, height: 844 });
 });
 
+test("a reused row follows its latest occupant, nested metadata, language and actions", () => {
+  const seen: string[] = [];
+  const capture = (which: string): HerdActions => ({
+    ...actions,
+    openPaneMenu: card => { seen.push([which, card.terminalId, card.tokens?.owner].join("/")); },
+  });
+  const first = capture("one");
+  const render = (terminal: string, owner: string, handlers = first) => {
+    const card = { ...everyone[0], terminalId: terminal, tokens: { owner } };
+    act(() => renderReact(<HerdList view={model([card])} actions={handlers} variant="rail" />));
+    act(() => more("p1").click());
+  };
+  render("old", "a");
+  const button = more("p1");
+  render("new", "a");
+  render("new", "b");
+  render("new", "b", capture("two"));
+  expect(seen).toEqual(["one/old/a", "one/new/a", "one/new/b", "two/new/b"]);
+  expectSameNode(more("p1"), button);
+  const same = model(everyone);
+  const repaint = () => act(() => renderReact(<HerdList view={same} actions={actions} variant="rail" />));
+  repaint();
+  const label = more("p1").textContent;
+  setLang("en");
+  repaint();
+  expect(more("p1").textContent).toBe(t("list.swipeMore"));
+  expect(more("p1").textContent).not.toBe(label);
+  setLang("zh");
+});
+
 test("the controls a menu hangs from say which session or workspace they are for", () => {
   draw();
   const named = (selector: string) => [...appRoot().querySelectorAll(selector)].map(node => node.getAttribute("data-trigger-of"));
