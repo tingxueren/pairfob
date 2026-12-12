@@ -9,7 +9,8 @@
  * for the credential and Herdr session it was read from (pane ids repeat across
  * computers and sessions). A full page load starts with none.
  */
-import type { PairResult } from "../../lib/protocol/client";
+import type { LiveSession, PairResult } from "../../lib/protocol/client";
+import { COMPUTER_SESSION_LIMIT } from "../computers/session-pool";
 import { adoptReadingPlaces, readingPlaces, type ReadingPlace } from "../../lib/agent-trace-cache";
 import { computersStore, currentDaemonId, liveSession } from "../computers/catalog-store";
 import {
@@ -31,22 +32,20 @@ export type RetainedView = {
   takenAt: number;
 };
 
-/** Bounded like the session pool: a view is useful only while its session is pooled. */
-const MAX_RETAINED_VIEWS = 3;
+/** Only inactive computers occupy slots here. */
+const MAX_RETAINED_VIEWS = COMPUTER_SESSION_LIMIT - 1;
 const views = new Map<string, RetainedView>();
 
-/** Keep the connected computer's painted list before a switch retires it. */
-export function retainLiveView(): void {
+function captureView(): RetainedView | null {
   const session = liveSession();
   const daemonId = currentDaemonId();
   const credential = computersStore.get().credential;
-  if (!session || !daemonId || !credential || credential.daemonId !== daemonId) return;
+  if (!session || !daemonId || !credential || credential.daemonId !== daemonId) return null;
   const dashboard = dashboardProjection();
   // An unread list would replace a painted one with placeholder rows.
-  if (!dashboard.snapshotLoaded) return;
+  if (!dashboard.snapshotLoaded) return null;
   const { herdHost, runtimeKind } = runtimeStore.get();
-  views.delete(daemonId);
-  views.set(daemonId, {
+  return {
     daemonId,
     deviceId: credential.deviceId,
     fingerprint: credential.fp,
@@ -55,12 +54,32 @@ export function retainLiveView(): void {
     reading: readingPlaces(),
     identity: { herdHost, runtimeKind },
     takenAt: Date.now(),
-  });
+  };
+}
+
+/** Keep the connected computer's painted list before a switch retires it. */
+export function retainLiveView(): void {
+  const view = captureView();
+  if (!view) return;
+  views.delete(view.daemonId);
+  views.set(view.daemonId, view);
   while (views.size > MAX_RETAINED_VIEWS) {
     const oldest = views.keys().next().value;
     if (typeof oldest !== "string") break;
     views.delete(oldest);
   }
+}
+
+/** Free the destination slot before saving the outgoing view, even on a miss.
+ * Re-selecting the active computer uses its live rows without evicting anyone. */
+export function exchangeRetainedView(pair: PairResult, pooled: LiveSession | null): RetainedView | null {
+  const retained = pooled ? retainedViewFor(pair, pooled.herdSession?.() ?? null) : null;
+  views.delete(pair.daemonId);
+  if (currentDaemonId() === pair.daemonId) {
+    return pooled && pooled === liveSession() ? captureView() ?? retained : retained;
+  }
+  retainLiveView();
+  return retained;
 }
 
 /** The kept view for a switch to `pair` whose session targets `herdSession`. */
@@ -98,7 +117,11 @@ function matching(
 
 /** Adopt a kept view. False and no write unless the credential already names its daemon. */
 export function adoptRetainedView(view: RetainedView): boolean {
-  if (currentDaemonId() !== view.daemonId) return false;
+  const owner = computersStore.get().credential;
+  const session = liveSession();
+  if (!session || !owner || owner.daemonId !== view.daemonId ||
+      owner.deviceId !== view.deviceId || owner.fp !== view.fingerprint ||
+      (session.herdSession?.() ?? null) !== view.herdSession) return false;
   adoptReadingPlaces(view.reading);
   adoptDashboardProjection(view.dashboard);
   applyRuntimeIdentity(view.identity);

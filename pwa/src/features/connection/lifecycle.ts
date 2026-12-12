@@ -57,7 +57,7 @@ import {
 } from "./generations";
 import type { LifecyclePorts } from "./ports";
 import { retireHerdView, retireLiveDomains, type RetirementPorts } from "./retirement";
-import { adoptRetainedView, forgetRetainedView, retainLiveView, retainedViewFor } from "./retained-view";
+import { adoptRetainedView, exchangeRetainedView, forgetRetainedView } from "./retained-view";
 import { pauseAttachmentTransfers } from "../session/attachments/attachments-store";
 import { markAppPerformance } from "../../lib/performance-marks";
 import { reloadComputers } from "./catalog-load";
@@ -255,17 +255,14 @@ export async function establish(
   if (ctx.ports.isFullTerminal()) await ctx.ports.leaveFullTerminal();
   else ctx.ports.disposeFullTerminal();
   if (!stillThisAttempt(attempt)) return;
-  retainLiveView();
+  const pooled = ctx.pool.reuse(destination);
+  const retained = exchangeRetainedView(destination, pooled?.session ?? null);
   parkSession(ctx.ports);
   invalidateReads(ctx.ports);
   ctx.retirement.bumpViewIncarnation();
   ctx.retirement.clearAgentTraceCache();
   ctx.retirement.clearBoardPreviews();
   ctx.retirement.clearHerdAttention();
-  const pooled = ctx.pool.reuse(destination);
-  const retained = pooled
-    ? retainedViewFor(destination, pooled.session.herdSession?.() ?? null)
-    : null;
   if (retained && pooled) {
     ctx.pool.bind(destination.daemonId, pooled.session, ctx.onSessionEvent, ctx.onP2PAttempt);
     // The tap's own turn: the kept rows paint before any await. No identity

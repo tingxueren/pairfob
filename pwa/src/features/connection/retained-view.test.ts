@@ -111,6 +111,14 @@ describe("a computer's kept view", () => {
     resetDashboard();
     setCredential(pair("b"));
     expect(adoptRetainedView(kept)).toBeFalse();
+    setCredential(pair("a", "new_phone"));
+    expect(adoptRetainedView(kept)).toBeFalse();
+    setCredential(pair("a", "phone_a", "new_fp"));
+    expect(adoptRetainedView(kept)).toBeFalse();
+    setCredential(a);
+    attachLiveSession(fakeSession("different"));
+    expect(adoptRetainedView(kept)).toBeFalse();
+    attachLiveSession(fakeSession());
     expect(dashboardStore.get().agents).toEqual([]);
 
     setCredential(a);

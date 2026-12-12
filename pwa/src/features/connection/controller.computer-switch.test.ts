@@ -10,6 +10,7 @@ import { resetObservationLifecycle, resetPaneView, selectPane, setFullTerminal }
 import { currentScreen, setScreen } from "../../app/navigation-store";
 import { resetGenerationsForTests } from "./generations";
 import { resetRetainedViewsForTests } from "./retained-view";
+import { cacheAgentTrace, readingAnchorId, takeReadingPlace } from "../../lib/agent-trace-cache";
 
 type FakeSession = LiveSession & {
   closed: number;
@@ -77,7 +78,7 @@ function paintedPaneIds(): string[] {
   return dashboardStore.get().agents.map((agent) => agent.paneId);
 }
 
-const daemonIds = ["computer_switch_a", "computer_switch_b"];
+const daemonIds = ["a", "b", "c", "d", "e"].map(id => "computer_switch_" + id);
 
 beforeEach(async () => {
   await resetBoardTestDOM();
@@ -181,6 +182,66 @@ describe("switching among paired computers", () => {
 
 describe("switching back to a computer this page holds", () => {
   const [aId, bId] = daemonIds;
+
+  for (const route of ["abc", "abcd", "abacad", "abcdda"]) {
+    test(`two warm laps of ${route} restore the selected list and reading place synchronously`, async () => {
+      const { created, connect, connects } = machines();
+      const computers = new Set(route).size;
+      for (let lap = 0; lap < 3; lap++) {
+        for (const letter of route) {
+          const id = "computer_switch_" + letter;
+          const key = id + ":core:shared-pane:original";
+          const switching = establish(pair(id), connect);
+          if (lap > 0) {
+            expect(connects()).toBe(computers);
+            expect(liveSession()).toBe(created.get(id)!);
+            expect(phase()).toBe("live");
+            expect(paintedPaneIds()).toEqual([id + "-1"]);
+            expect(takeReadingPlace(key.replace("original", "replacement"))).toBeUndefined();
+            expect(takeReadingPlace(key)).toEqual({
+              ownerKey: key, anchorId: readingAnchorId("row " + id), offset: -12, ordinal: 0, unread: true,
+            });
+            expect(takeReadingPlace(key)).toBeUndefined();
+          }
+          await switching;
+          cacheAgentTrace("shared-pane", {
+            ownerKey: key, items: [], signature: "fixture", truncated: false, tail: 1, nextCursor: null, note: "",
+            viewport: { follow: false, unread: true, anchor: "row " + id, offset: -12, ordinal: 0, scrollTop: 42 },
+          });
+        }
+      }
+      for (const session of created.values()) expect(session.closed).toBe(0);
+    });
+  }
+
+  test("a fifth computer evicts the least recently visited one, which must connect again", async () => {
+    const { connect, created, connects } = machines();
+    for (const id of daemonIds.slice(0, 4)) await establish(pair(id), connect);
+    const oldest = created.get(bId)!;
+    await establish(pair(aId), connect);
+    await establish(pair(daemonIds[4]), connect);
+    expect(oldest.closed).toBe(1);
+    expect(created.get(aId)!.closed).toBe(0);
+    const switching = establish(pair(bId), connect);
+    expect(phase()).toBe("resuming");
+    expect(paintedPaneIds()).toEqual([]);
+    await switching;
+    expect(connects()).toBe(6);
+    expect(liveSession()).not.toBe(oldest);
+  });
+
+  test("a renewed credential must not paint the previous pairing's view", async () => {
+    const { connect, created } = machines();
+    await establish(pair(aId), connect);
+    const old = created.get(aId)!;
+    await establish(pair(bId), connect);
+    const switching = establish({ ...pair(aId), deviceId: "replacement" }, connect);
+    expect(phase()).toBe("resuming");
+    expect(paintedPaneIds()).toEqual([]);
+    await switching;
+    expect(liveSession()).not.toBe(old);
+    expect(old.closed).toBe(1);
+  });
 
   test("paints its rows in the tap's own turn, without a phase change or a handshake", async () => {
     const { created, connect, connects } = machines();

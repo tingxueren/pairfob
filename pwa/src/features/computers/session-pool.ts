@@ -47,6 +47,9 @@ export class SupersededActivationError extends Error {
   }
 }
 
+/** One selected computer and up to three previously visited computers. */
+export const COMPUTER_SESSION_LIMIT = 4;
+
 /**
  * Page-local, lazily populated sessions. A full page load creates a fresh pool.
  *
@@ -60,7 +63,7 @@ export class ComputerSessions {
   private activation = 0;
   private readonly epochs = new Map<string, number>();
 
-  constructor(private readonly maxEntries = 3) {
+  constructor(private readonly maxEntries = COMPUTER_SESSION_LIMIT) {
     if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw new RangeError("maxEntries must be positive");
   }
 
