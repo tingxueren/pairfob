@@ -12,6 +12,24 @@ export type StoredComposeDraft = {
 const emptyDraft = (): StoredComposeDraft => ({ text: "", error: "", revision: 0 });
 
 const drafts = new Map<string, StoredComposeDraft>();
+const marks = new Map<string, string>();
+const listeners = new Set<() => void>();
+
+export function hasStoredMark(scope: ComposeDraftScope, identity: string): boolean {
+  return marks.get(composeDraftKey(scope)) === identity;
+}
+
+export function subscribeStoredMarks(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function mark(key: string, identity?: string): void {
+  if (marks.get(key) === identity) return;
+  if (identity) marks.set(key, identity);
+  else marks.delete(key);
+  for (const listener of listeners) listener();
+}
 let viewIncarnation = 0;
 let lockSerial = 0;
 /** Global attempt token. Must not rewind on LRU eviction or store clear. */
@@ -51,6 +69,7 @@ function touch(key: string, entry: StoredComposeDraft): void {
     const oldest = drafts.keys().next().value;
     if (typeof oldest !== "string") break;
     drafts.delete(oldest);
+    mark(oldest);
     parkedScopes.delete(oldest);
   }
 }
@@ -103,9 +122,12 @@ export function readStoredDraft(scope: ComposeDraftScope): StoredComposeDraft {
   return entry ? { ...entry } : emptyDraft();
 }
 
-export function writeStoredDraft(scope: ComposeDraftScope, patch: Partial<StoredComposeDraft>): StoredComposeDraft {
+export function writeStoredDraft(scope: ComposeDraftScope, patch: Partial<StoredComposeDraft>, owner?: string): StoredComposeDraft {
   const key = composeDraftKey(scope);
-  const next = { ...readStoredDraft(scope), ...patch };
+  const old = readStoredDraft(scope);
+  const next = { ...old, ...patch };
+  // A later capture of an unchanged string must never rebind someone else's draft.
+  if (next.text !== old.text || !next.text) mark(key, next.text ? owner : undefined);
   if (!next.text && !next.error && next.revision <= 0) {
     drafts.delete(key);
     parkedScopes.delete(key);
@@ -128,6 +150,8 @@ export function bumpDraftRevision(scope: ComposeDraftScope): number {
 
 export function clearDraftStore(): void {
   drafts.clear();
+  marks.clear();
+  for (const listener of listeners) listener();
   parkedScopes.clear();
   heldLock = 0;
   busyOwner = 0;

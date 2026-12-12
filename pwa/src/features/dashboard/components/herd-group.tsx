@@ -1,4 +1,4 @@
-import { MoreHorizontal, Plus } from "lucide-react";
+import { MoreHorizontal, Pencil, Plus } from "lucide-react";
 import { RemoteBadge } from "./remote-badge";
 import { t } from "../../../lib/i18n";
 import { usePresence } from "../../../shared/react/use-presence";
@@ -97,6 +97,8 @@ export function HerdGroup({
         >
           <Chevron className="group-chev" />
           <span className="group-name">{group.title}</span>
+          {group.collapsed && group.cards.some(card => card.draft)
+            ? <Pencil className="group-draft" size={13} role="img" aria-label={t("draft.inGroup")} /> : null}
           <RemoteBadge machine={group.remoteMachine} />
         </Button>
         {hoverActions ? tools : null}

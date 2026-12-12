@@ -1,7 +1,7 @@
 import { fitOperationPrompt, OPERATION_INPUT_LIMITS } from "./operations";
 import { identityDigest } from "./pane-bookmark";
 import {
-  configuredGeneration, currentVault, DRAFT_PREFERENCE, DRAFT_TTL, draftTransaction, pruneDrafts,
+  configuredGeneration, currentVault, DRAFT_PREFERENCE, DRAFT_TTL, draftRowsChanged, draftTransaction, pruneDrafts,
   type SealedDraft, type Vault,
 } from "./draft-storage";
 
@@ -78,12 +78,14 @@ export async function saveSealedDraft(address: DraftAddress, text: string, curre
   const at = Date.now();
   const ciphertext = await crypto.subtle.encrypt(params(address, at, iv), key, bytes.encode(text));
   if (!current()) return null;
-  return draftTransaction<string | null>("readwrite", ({ rows, vault }, done) => {
+  const receipt = await draftTransaction<string | null>("readwrite", ({ rows, vault }, done) => {
     if (!current() || !currentVault(vault, generation)) return done(null);
     rows.put({ id, daemonId, at, iv, ciphertext } satisfies SealedDraft);
     pruneDrafts(rows, at);
     done(version(iv));
   });
+  if (receipt) draftRowsChanged();
+  return receipt;
 }
 
 export type DraftReceipt = { version: string; expires: number };
@@ -127,7 +129,7 @@ export async function openSealedDraft(address: DraftAddress, receipt: DraftRecei
 
 export async function eraseSealedDraft(address: DraftAddress, expected?: string): Promise<boolean> {
   const { id, generation } = address;
-  return draftTransaction<boolean>("readwrite", ({ rows, vault }, done) => {
+  const erased = await draftTransaction<boolean>("readwrite", ({ rows, vault }, done) => {
     if (!currentVault(vault, generation)) return done(false);
     const read = rows.get(id);
     read.onsuccess = () => {
@@ -137,4 +139,6 @@ export async function eraseSealedDraft(address: DraftAddress, expected?: string)
       done(true);
     };
   });
+  if (erased) draftRowsChanged();
+  return erased;
 }

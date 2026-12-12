@@ -225,12 +225,45 @@
       await field.fill(sample);
       await count(1, mode + " not captured");
       const version = await checkStorage(sample);
+      if (mode === "agent") {
+        const index = await page.evaluate(async () => {
+          const api = await window.rec.get("/src/lib/draft-storage.ts");
+          const computer = window.rec.catalog.currentDaemonId(), generation = api.configuredGeneration();
+          const size = async (id, key, at) => (await api.draftIndex(id, key, at)).size;
+          return Promise.all([size(computer, generation), size("other-computer", generation),
+            size(computer, "another-key"), size(computer, generation, Date.now() + api.DRAFT_TTL)]);
+        });
+        assert(index.join() === "1,0,0,0", "wrong computer, key or expired index entry");
+      }
       const edited = sample + "!";
       await field.fill(edited);
       await page.waitForTimeout(420);
       assert(await checkStorage(edited) !== version, "edit reused a nonce");
       await noWrites();
       await reload();
+      const tag = page.locator('.card-main[data-pane-id="b1:p1"] .draft-mark');
+      assert(!await tag.count(), "a retained card exposed a draft");
+      await fresh();
+      await tag.waitFor({ state: "attached", timeout: 5000 });
+      assert(!await page.evaluate(text => document.body.textContent.includes(text), sample), "home exposed the draft");
+      if (lang === "zh") {
+        assert((await tag.textContent()).includes({ agent: "对话", guided: "控制", full: "终端" }[mode]), "wrong draft mode");
+      }
+      if (mode === "agent") {
+        const group = page.locator(".herd-group").filter({ has: tag });
+        const toggle = group.locator(".group-title");
+        if (await toggle.getAttribute("aria-expanded") === "true") await press(toggle);
+        await group.locator(".group-draft").waitFor({ state: "visible", timeout: 3500 });
+      }
+      await press(page.locator(".herd-search:visible,.rail-search:visible").first());
+      await page.locator(".palette-input").fill(lang === "zh" ? "草稿" : "draft");
+      const result = page.locator('.palette-row[data-pane-id="b1:p1"] .draft-mark');
+      await result.waitFor({ timeout: 5000 });
+      assert(await result.textContent() === await tag.textContent(), "search disagrees with the list");
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector("dialog.command-palette[open]"));
+      await page.evaluate(() => window.rec.owner.retireCatalogProof());
+      await tag.waitFor({ state: "detached", timeout: 3000 });
       await activate(mode);
       await review.waitFor();
       await clearOfControls();
@@ -281,6 +314,11 @@
     await field.fill("saved in guided only");
     await count(1, "no guided record");
     await reload();
+    await page.evaluate(() => window.rec.replace(row => { row.agent_instance_id = "another-owner"; }));
+    await fresh();
+    await page.waitForTimeout(220);
+    assert(!await page.locator(".draft-mark").count(), "reused pane exposed a stale draft");
+    await reload();
     await activate("agent");
     await page.waitForTimeout(320);
     assert(!await review.count(), "guided draft leaked to agent chat");
@@ -313,6 +351,23 @@
     await page.waitForTimeout(350);
     await count(0, "disabled draft stored");
     assert(!await review.count(), "recovery offered after deletion");
+    const leave = () => page.evaluate(async () => {
+      const drafts = await window.rec.get("/src/features/session/drafts/compose-drafts.ts");
+      drafts.adoptScreen("home");
+      await window.qa.render();
+    });
+    const mark = page.locator('.card-main[data-pane-id="b1:p1"] .draft-mark');
+    await leave();
+    await mark.waitFor({ state: "attached", timeout: 4000 });
+    assert(!await mark.evaluate(el => el.closest(".card-main").textContent.includes("disabled")),
+      "in-memory draft exposed in card");
+    await open();
+    await field.waitFor();
+    assert(await field.inputValue() === "disabled", "in-memory draft missing on return");
+    await field.fill("");
+    await leave();
+    await mark.waitFor({ state: "detached", timeout: 4000 });
+    await count(0, "in-memory marker enabled storage");
     await noWrites();
     return tested;
   };

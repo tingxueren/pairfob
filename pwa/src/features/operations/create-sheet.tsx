@@ -11,6 +11,7 @@ import { DeskCancel, presentModal, type ModalController } from "../../shared/ui/
 import { deskInput } from "../../shared/ui/overlay/popover";
 import { SheetFooter } from "../../shared/ui/overlay/sheet-content";
 import { AgentAvatar, Button, Fold, Spinner } from "../../shared/ui/primitives";
+import { useCreateKeyboard } from "./create-keyboard";
 import { SheetSwap } from "./sheet-swap";
 import { AgentKindGrid, kindName } from "./agent-kind-grid";
 import { AgentKindPickerPanel } from "./agent-kind-picker";
@@ -60,6 +61,7 @@ function FormFold({ open, children }: { open: boolean; children: ReactNode }) {
 }
 
 function CreateSheetBody({ modal, input }: { modal: ModalController<CreateRequest>; input: CreateSheetInput }) {
+  useCreateKeyboard(modal.form);
   const canNew = input.canCreateWorkspace;
   const firstWorkspace = input.canCreateTab ? input.workspaces[0]?.id : undefined;
   const [where, setWhere] = useState(() => input.initial === NEW_WORKSPACE || !input.canCreateTab

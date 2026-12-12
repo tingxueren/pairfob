@@ -7,6 +7,8 @@
  * never touches the DOM, and never consumes attention memory: the caller
  * consumes attention once per paint and hands the resulting marks in.
  */
+import type { ComposeInputMode } from "../../../lib/compose-draft-scope";
+import { paneHints } from "../../../lib/pane-hints";
 import { projectName, remoteMachine, visibleListAgents, type ListPolicy } from "../../../lib/list-policy";
 import { agentDisplaySummary } from "../../../lib/agent-inspect";
 import { agentMeta, agentStatusLabel, agentTitle, cwdName, statusLabel, terminalMeta, type DashboardAgentCard } from "../../../lib/dashboard";
@@ -63,6 +65,7 @@ export function hostStatusKey(host: HerdHostView): string {
 export type HerdModelInput = ListPolicy & {
   /** The published card list; a domain snapshot is read-only by contract. */
   agents: readonly DashboardAgentCard[];
+  drafts?: ReadonlyMap<string, readonly ComposeInputMode[]>;
   listGroup: ListGroup;
   paneTouched: TouchedAt;
   /** The reader's own opens: the list order. `paneTouched` only dates the rows. */
@@ -122,6 +125,8 @@ export type HerdCardView = {
   className: string;
   index: number;
   title: string;
+  hint?: string;
+  draft?: string;
   meta: string;
   pill: { className: string; text: string } | null;
   pinned: boolean;
@@ -397,6 +402,7 @@ function cardView(
   input: HerdModelInput,
   index: number,
   stale: boolean,
+  hint?: string,
 ): HerdCardView {
   const pinned = paneIsPinned(input.panePinned, agent.paneId);
   const needs = stale ? "" : herdNeedsReader(agent);
@@ -425,6 +431,8 @@ function cardView(
     }),
     index,
     title: identity.title,
+    hint,
+    draft: stale ? undefined : input.drafts?.get(agent.paneId)?.map(mode => t(`mode.${mode}`)).join(" / "),
     meta: identity.meta,
     pill: stale
       ? herdCardPill(agent.status, true)
@@ -463,12 +471,15 @@ export function buildHerdViewModel(input: HerdModelInput): HerdViewModel {
     && (reading || (!input.snapshotLoaded && input.liveness === "live"));
   const creatable = canCreateSession({ liveness: input.liveness, loading, operationBusy: input.operationBusy });
   const grouped = input.listGroup !== "flat";
+  const hints = paneHints(agents);
   const richAgents = new Map(input.agents.map((agent) => [agent.paneId, agent]));
   let position = 0;
   const views = groups.map((group) => {
     const index = position;
     position += group.items.length + 1;
-    const cards = group.items.map((agent, offset) => cardView(richAgents.get(agent.paneId)!, input, index + offset + 1, stale));
+    const cards = group.items.map((agent, offset) => cardView(
+      richAgents.get(agent.paneId)!, input, index + offset + 1, stale, hints.get(agent.paneId),
+    ));
     const hasMenu = groupHasMenu(input.listGroup, group);
     const menuAgent = groupMenuAgent(group);
     return {

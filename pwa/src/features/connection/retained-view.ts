@@ -10,6 +10,7 @@
  * computers and sessions). A full page load starts with none.
  */
 import type { LiveSession, PairResult } from "../../lib/protocol/client";
+import { verifiedCatalogAt } from "../session/recovery/owner";
 import { COMPUTER_SESSION_LIMIT } from "../computers/session-pool";
 import { adoptReadingPlaces, readingPlaces, type ReadingPlace } from "../../lib/agent-trace-cache";
 import { computersStore, currentDaemonId, liveSession } from "../computers/catalog-store";
@@ -30,6 +31,7 @@ export type RetainedView = {
   reading: ReadingPlace[];
   identity: { herdHost: string; runtimeKind: string };
   takenAt: number;
+  verifiedAt: number;
 };
 
 /** Only inactive computers occupy slots here. */
@@ -54,6 +56,7 @@ function captureView(): RetainedView | null {
     reading: readingPlaces(),
     identity: { herdHost, runtimeKind },
     takenAt: Date.now(),
+    verifiedAt: verifiedCatalogAt(),
   };
 }
 
@@ -103,6 +106,14 @@ export function hasRetainedView(
   herdSession: string | null,
 ): boolean {
   return matching(pair, herdSession) !== null;
+}
+
+/** Read-only lookup. Listing other computers must not consume their held views. */
+export function peekRetainedView(
+  pair: Pick<PairResult, "daemonId" | "deviceId" | "fp">,
+  herdSession: string | null,
+): Readonly<Pick<RetainedView, "dashboard" | "verifiedAt" | "herdSession" | "identity">> | null {
+  return matching(pair, herdSession);
 }
 
 function matching(

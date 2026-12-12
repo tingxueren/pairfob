@@ -4,6 +4,8 @@ import {
   clearDraftStore,
   currentViewIncarnation,
   draftStoreSize,
+  hasStoredMark,
+  subscribeStoredMarks,
   dropPromptLocks,
   bumpDraftRevision,
   holdPromptLock,
@@ -32,6 +34,26 @@ describe("in-memory compose drafts", () => {
     expect(draftStoreSize()).toBe(32);
     expect(readStoredDraft(scope("keep")).text).toBe("");
     expect(readStoredDraft(scope("p31")).text).toBe("draft-31");
+  });
+
+  test("a home mark follows its exact owner, mode, clears and eviction without rebinding unchanged text", () => {
+    clearDraftStore();
+    let changes = 0;
+    const release = subscribeStoredMarks(() => ++changes);
+    writeStoredDraft(scope("a"), { text: "private" }, "original");
+    expect(hasStoredMark(scope("a"), "original")).toBe(true);
+    expect(hasStoredMark({ ...scope("a"), mode: "full" }, "original")).toBe(false);
+    writeStoredDraft(scope("a"), { text: "private" }, "replacement");
+    expect(hasStoredMark(scope("a"), "replacement")).toBe(false);
+    expect(changes).toBe(1);
+    writeStoredDraft(scope("a"), { text: "" });
+    expect(hasStoredMark(scope("a"), "original")).toBe(false);
+    writeStoredDraft(scope("a"), { text: "again" }, "original");
+    for (let i = 0; i < 32; i++) writeStoredDraft(scope(String(i)), { text: "other" });
+    expect(hasStoredMark(scope("a"), "original")).toBe(false);
+    expect(changes).toBe(4);
+    release();
+    clearDraftStore();
   });
 
   test("empty text and error with no revision forget the entry", () => {

@@ -9,6 +9,8 @@ import { sessionStore } from "../../features/session/session-store";
 import { boardStore, type BoardRecord } from "../../features/board/layout-store";
 import { navigationStore } from "../../app/navigation-store";
 import { createHerdActions } from "../../features/dashboard/actions";
+import { draftMarks, subscribeDraftMarks } from "../../features/session/recovery/draft-marks";
+import { AllComputers } from "./all-computers";
 import { ResumePane } from "./resume-pane";
 import { HerdScreen } from "../../features/dashboard/components/herd-screen";
 import { buildHerdViewModel, herdAttentionCount, type HerdViewModel } from "../../features/dashboard/model/herd-view";
@@ -59,7 +61,8 @@ const actions = createHerdActions(herdActionPorts());
 function useHerdView(): HerdViewModel {
   const painted = useSyncExternalStore(subscribeHerdAttention, readHerdAttention);
   useDomainUpdates(updates);
-  return buildHerdViewModel(readHerdInput(painted));
+  const drafts = useSyncExternalStore(subscribeDraftMarks, draftMarks);
+  return buildHerdViewModel({ ...readHerdInput(painted), drafts });
 }
 
 /**
@@ -74,10 +77,10 @@ export function useHerdAttentionCount(): number {
 
 export function HomePage() {
   const view = useHerdView();
-  return <HerdScreen view={view} actions={actions} variant="page" resume={<ResumePane view={view} actions={actions} />} />;
+  return <HerdScreen view={view} actions={actions} variant="page" resume={<ResumePane view={view} actions={actions} />} overview={<AllComputers />} />;
 }
 
 export function HomeRail() {
   const view = useHerdView();
-  return <HerdScreen view={view} actions={actions} variant="rail" resume={<ResumePane view={view} actions={actions} />} />;
+  return <HerdScreen view={view} actions={actions} variant="rail" resume={<ResumePane view={view} actions={actions} />} overview={<AllComputers />} />;
 }

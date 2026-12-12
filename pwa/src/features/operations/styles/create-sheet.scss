@@ -347,3 +347,32 @@ dialog.modal#{$desk} .create-footer > .create-submit {
 
 .create-picker-head { display: flex; align-items: center; gap: 4px; margin: -6px 0 4px -10px; }
 .create-picker-title { margin: 0; font-size: var(--text-subhead); font-weight: 650; }
+
+/* The dialog stays in the layout viewport while a keyboard consumes the
+   visual viewport. Lift the whole form, including its sticky footer. */
+dialog.modal.create-sheet[open]:has(> form[data-vv-reduced]) {
+  margin-bottom: var(--kb, 0px);
+  max-height: min(40rem, calc(var(--vv-height, 100dvh) - 12px));
+
+  > form { max-height: calc(var(--vv-height, 100dvh) - 12px); }
+}
+
+/* A sideways handset has room for the summary next to the action, leaving
+   the scroller enough height for a field between the header and footer. */
+@media (max-height: 500px) and (orientation: landscape) {
+  dialog.modal.create-sheet[open]:has(> form[data-vv-reduced]):not(.desk-form) {
+    &, > form { max-height: var(--vv-height, 100dvh); }
+    .sheet-head { padding-block: 0; }
+    .sheet-grab { padding-block: 2px; height: 8px; min-height: 0; }
+    .create-footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-block: 3px;
+      margin-top: 4px;
+    }
+    .create-summary { min-width: 0; margin: 0; }
+    .create-submit { flex: none; width: min(45%, 170px); min-height: 44px; height: 44px; margin: 0 0 0 auto; }
+    .create-footer:has(.notice) { flex-wrap: wrap; }
+  }
+}

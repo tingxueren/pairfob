@@ -6,6 +6,7 @@
  * the list does not already know. It never reads a pane's screen, the DOM or
  * application state; the caller hands in one snapshot and a query.
  */
+import { agentTitle } from "../../../lib/dashboard";
 import { t } from "../../../lib/i18n";
 import type { HerdCardView, HerdViewModel } from "../../dashboard/model/herd-view";
 
@@ -29,6 +30,8 @@ export type PaletteSession = {
   kind: HerdCardView["kind"];
   agentKind: string;
   title: string;
+  hint?: string;
+  draft?: string;
   /** Status word for an agent; empty for a plain terminal. */
   statusLabel: string;
   statusTone: HerdCardView["statusTone"];
@@ -110,14 +113,17 @@ function sessionEntries(input: PaletteInput): SessionEntry[] {
       kind: card.kind,
       agentKind: card.agentKind,
       title: card.title,
+      hint: card.hint,
+      draft: card.draft,
       statusLabel: card.statusLabel,
       statusTone: card.statusTone,
       meta: card.meta,
       step: card.step,
       waiting: card.blocked,
     },
-    fields: [card.title, card.agent.agent, card.agent.displayAgent, card.agent.workspaceLabel,
-      card.agent.workspaceCwd, card.agent.cwd, card.agent.tabLabel, card.statusLabel]
+    fields: [card.title, agentTitle(card.agent, "space"), card.hint, card.draft && t("draft.mark", { mode: card.draft }),
+      card.agent.agent, card.agent.displayAgent, card.agent.workspaceLabel, card.agent.workspaceCwd, card.agent.cwd,
+      card.agent.tabLabel, card.statusLabel]
       .map((field) => field?.trim().toLowerCase() ?? ""),
     activated: input.activated[card.paneId] ?? 0,
     index,

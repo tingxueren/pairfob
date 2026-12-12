@@ -58,7 +58,7 @@ import { resetHerdAttention } from "../../lib/herd-attention";
 import { rememberPaneBuffer, restorePaneBuffer } from "../session/pane-buffer";
 import { clearBoardPreviews } from "../board/preview/store";
 import { liveView, liveViewIsCurrent } from "./generations";
-import { hasRetainedView } from "./retained-view";
+import { hasRetainedView, peekRetainedView } from "./retained-view";
 import { openPaneWithOwner as openOwnedPane, type PaneNavigation } from "./open-pane";
 import { bindSessionSwitch } from "../session/guided/session-ruler-action";
 import { observeP2PAttempt, observeSessionEvent } from "./session-events";
@@ -165,6 +165,12 @@ export function instantComputers(): ReadonlySet<string> {
     if (session && hasRetainedView(pair, session.herdSession?.() ?? null)) instant.add(pair.daemonId);
   }
   return instant;
+}
+
+/** Read a parked projection without reactivating, pinging or reordering the pool. */
+export function heldDashboard(pair: Pick<PairResult, "daemonId" | "deviceId" | "fp">) {
+  const session = computerSessions.held(pair);
+  return session ? peekRetainedView(pair, session.herdSession?.() ?? null) : null;
 }
 
 function viewIsCurrent(session: LiveSession, viewVersion: number): boolean {

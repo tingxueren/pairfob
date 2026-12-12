@@ -39,8 +39,12 @@ function SessionCopy({ session }: { session: PaletteSession }) {
     <AgentAvatar kind={session.kind === "agent" ? session.agentKind : ""}
       status={session.kind === "agent" ? session.statusTone : undefined} />
     <span className="palette-copy">
-      <span className="palette-name">{session.title}</span>
+      <span className="palette-heading">
+        <span className="palette-name">{session.title}</span>
+        {session.hint ? <span className="pane-hint">{session.hint}</span> : null}
+      </span>
       <span className="palette-meta">
+        {session.draft ? <span className="draft-mark">{t("draft.mark", { mode: session.draft })}</span> : null}
         {session.statusLabel ? <span className={`palette-status is-${session.statusTone}`}>{session.statusLabel}</span> : null}
         {session.statusLabel && session.meta ? <span aria-hidden="true"> · </span> : null}
         {session.meta}

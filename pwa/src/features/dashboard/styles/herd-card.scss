@@ -78,6 +78,21 @@
   min-width: 0;
 }
 
+.group-draft { flex: none; color: var(--accent); }
+.draft-mark { color: var(--accent); font-weight: 650; margin-inline-end: 6px; }
+
+.pane-hint {
+  flex: none;
+  min-width: 0;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--muted);
+}
+
 .card-name {
   font-size: var(--text-subhead);
   font-weight: 600;

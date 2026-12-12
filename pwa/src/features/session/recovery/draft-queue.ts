@@ -13,8 +13,12 @@ export type DraftTarget = {
   saveBy: number;
 };
 
+export function sealedScope(owner: RecoveryOwner, mode: ComposeInputMode, generation: string): string {
+  return JSON.stringify([generation, owner.identity, mode]);
+}
+
 export function targetFor(owner: RecoveryOwner, mode: ComposeInputMode, generation: string): DraftTarget {
-  const scope = JSON.stringify([generation, owner.identity, mode]);
+  const scope = sealedScope(owner, mode, generation);
   const address = draftAddress(scope, owner.daemonId, generation);
   void address.catch(() => draftFailure(generation));
   return { scope, generation, address, daemonId: owner.daemonId, epoch: draftEpoch(owner.daemonId), saveBy: 0 };

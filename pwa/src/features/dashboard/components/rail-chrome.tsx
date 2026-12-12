@@ -82,6 +82,13 @@ export function RailSearch({ disabled = false }: { disabled?: boolean } = {}) {
   );
 }
 
+/** The same palette as the rail, with one 44px target beside the phone title. */
+export function HomeSearch() {
+  return <Button className="herd-search" aria-label={t("palette.title")} aria-haspopup="dialog" onClick={openCommandPalette}>
+    <Search size={18} aria-hidden="true" />
+  </Button>;
+}
+
 function needsUpdate(): boolean {
   return needsDaemonUpdate();
 }

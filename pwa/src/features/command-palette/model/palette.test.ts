@@ -52,6 +52,35 @@ function titles(items: readonly PaletteItem[]): string[] {
 
 beforeEach(() => setLang("zh"));
 
+test("duplicate names get searchable hints shared with the list, including collapsed groups", () => {
+  const agents = [
+    agent("p2", "idle", { paneLabel: "Editor", tabLabel: "services" }),
+    agent("p1", "idle", { paneLabel: "Editor", tabLabel: "services" }),
+    agent("p3", "idle", { paneLabel: "Editor", tabLabel: "infra" }),
+    agent("p4", "idle", { paneLabel: "Unique" }),
+  ];
+  const source = input(agents, {}, { drafts: new Map([["p2", ["guided"]]]), groupCollapsed: { pairfob: true } });
+  const rows = buildPalette(source, "editor").items.filter(i => i.type === "session");
+  const hints = new Map(rows.map(s => [s.paneId, s.hint]));
+  expect([...hints.values()].sort()).toEqual(["#1", "#2", "infra"]);
+  expect(buildPalette(source, "#1").items.map(item => item.key)).toEqual(["session:p1"]);
+  expect(buildPalette(source, "草稿 控制").items.map(item => item.key)).toEqual(["session:p2"]);
+  const grouped = input([...agents].reverse(), {}, { listGroup: "space" });
+  for (const row of grouped.view.groups.flatMap(g => g.cards)) expect(row.hint).toBe(hints.get(row.paneId));
+});
+
+test("search also answers the title visible under a workspace heading", () => {
+  const agents = ["Alpha", "Beta"].map(project => agent(project, "working", {
+    workspaceId: project, workspaceLabel: project, tabLabel: "", paneLabel: "", terminalTitle: "Merge queue",
+  }));
+  const grouped = input(agents, {}, { listGroup: "space" }).view.groups.flatMap(group => group.cards);
+  expect(grouped.map(row => row.title)).toEqual(["Merge queue", "Merge queue"]);
+  const found = buildPalette(input(agents), "merge queue").items.filter(item => item.type === "session");
+  expect(found).toHaveLength(2);
+  expect(new Set(found.map(item => item.hint)).size).toBe(2);
+  for (const row of grouped) expect(found.find(item => item.paneId === row.paneId)?.hint).toBe(row.hint);
+});
+
 describe("palette with nothing typed", () => {
   test("waiting sessions lead, then the sessions opened last, then the actions", () => {
     const palette = buildPalette(input(

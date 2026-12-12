@@ -1,3 +1,4 @@
+import type { DashboardAgentCard } from "../../../lib/dashboard";
 import type { LiveSession } from "../../../lib/protocol/session-types";
 import { runtimeLiveness } from "../../../lib/runtime-liveness";
 import { currentDaemonId, currentDeviceId, currentHerdSession, liveSession } from "../../computers/catalog-store";
@@ -8,6 +9,7 @@ import { dashboardStore } from "../../dashboard/catalog-store";
 
 /** Retained cards are useful to draw, but never authorise a return or a draft. */
 let fresh: {
+  at: number;
   session: LiveSession;
   view: number;
   herd: string | null;
@@ -23,7 +25,7 @@ export function subscribeCatalogProof(listener: () => void): () => void {
 
 export function noteFreshCatalog(session: LiveSession): void {
   if (liveSession() !== session) return;
-  fresh = { session, view: liveView(), herd: currentHerdSession(), device: currentDeviceId(), daemon: currentDaemonId() };
+  fresh = { at: Date.now(), session, view: liveView(), herd: currentHerdSession(), device: currentDeviceId(), daemon: currentDaemonId() };
   for (const listener of observers) listener();
 }
 
@@ -40,6 +42,11 @@ export function catalogVerified(): boolean {
     && phase() === "live" && dashboardStore.get().snapshotLoaded && !runtimeStore.get().identityPending
     && runtimeLiveness({ connected: session.isConnected(), networkOnline: networkOnline(),
       runtimeKind: runtimeStore.get().runtimeKind }) === "live";
+}
+
+/** Time of the authenticated snapshot, never the time a cached list was painted. */
+export function verifiedCatalogAt(): number {
+  return catalogVerified() ? fresh?.at ?? 0 : 0;
 }
 
 export type RecoveryOwner = {
@@ -66,12 +73,25 @@ export function stillDisplays(owner: RecoveryOwner): boolean {
 }
 
 function displayedOwner(paneId: string): RecoveryOwner | null {
+  const rows = dashboardStore.get().agents.filter(card => card.paneId === paneId);
+  return rows.length === 1 ? rowOwner(rows[0]) : null;
+}
+
+/** The dashboard needs the same proof as a single field, in one scan. */
+export function verifiedOwners(): RecoveryOwner[] {
+  if (!catalogVerified()) return [];
+  const unique = new Map<string, RecoveryOwner | null>();
+  for (const row of dashboardStore.get().agents) {
+    unique.set(row.paneId, unique.has(row.paneId) ? null : rowOwner(row));
+  }
+  return [...unique.values()].filter((owner): owner is RecoveryOwner => owner !== null);
+}
+
+function rowOwner(row: DashboardAgentCard): RecoveryOwner | null {
   const deviceId = currentDeviceId();
   const daemonId = currentDaemonId();
-  if (!paneId || !deviceId || !daemonId) return null;
-  const rows = dashboardStore.get().agents.filter(card => card.paneId === paneId);
-  const row = rows[0];
-  if (rows.length !== 1 || !row?.terminalId?.trim() || row.launchPending || !row.workspaceId) return null;
+  const paneId = row.paneId;
+  if (!paneId || !deviceId || !daemonId || !row.terminalId?.trim() || row.launchPending || !row.workspaceId) return null;
   const identity = JSON.stringify([
     daemonId, deviceId, runtimeStore.get().runtimeKind, currentHerdSession(), row.runtimeSession ?? null,
     paneId, row.workspaceId, row.tabId ?? null, row.terminalId, row.agent, row.agentInstanceId ?? null,

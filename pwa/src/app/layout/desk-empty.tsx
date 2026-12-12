@@ -10,6 +10,7 @@ import { CommandLine } from "../../features/dashboard/components/herd-empty";
 import { RowStepText } from "../../features/dashboard/components/row-step";
 import { buildHerdViewModel, type HerdEmptyAction, type HerdEmptyView, type HerdViewModel } from "../../features/dashboard/model/herd-view";
 import { capabilitiesStore } from "../../features/operations/capabilities-store";
+import { draftMarks, subscribeDraftMarks } from "../../features/session/recovery/draft-marks";
 import { openPaneId, sessionStore } from "../../features/session/session-store";
 import { paneFileSearch } from "../../features/workspace/file-search";
 import { preferencesStore } from "../../features/settings/preferences-store";
@@ -51,14 +52,14 @@ function readJump(): PaletteInput {
   const showsSession = !!layout && (layout.deskChild !== null || layout.mode === "pane" || layout.mode === "chat"
     || layout.mode === "full-terminal");
   return {
-    view: buildHerdViewModel({ ...readHerdInput(readHerdAttention()), listGroup: "flat" }),
+    view: buildHerdViewModel({ ...readHerdInput(readHerdAttention()), listGroup: "flat", drafts: draftMarks() }),
     activated: preferencesStore.get().paneActivated,
     currentPaneId: showsSession ? openPaneId() : "",
   };
 }
 
 function subscribeJump(listener: () => void): () => void {
-  const releases = [updates.subscribe(listener), subscribeHerdAttention(listener)];
+  const releases = [updates.subscribe(listener), subscribeHerdAttention(listener), subscribeDraftMarks(listener)];
   return () => {
     for (const release of releases) release();
   };

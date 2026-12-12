@@ -1,3 +1,5 @@
+@use "./all-computers";
+
 /* --- Phone herd page ------------------------------------------------------------
    Option B header (computer title, grouping button, "needs you" strip), the
    workspace section headings and the bottom bar create action. The desktop rail
@@ -102,6 +104,7 @@
 
 /* The Herdr-session switch shares the grouping button's pill. */
 .herd-mode,
+.herd-search,
 .herd-head .herd-session-switch {
   flex: none;
   min-height: 44px;
@@ -117,18 +120,48 @@
   cursor: pointer;
 }
 
+.herd-search { width: 44px; justify-content: center; padding: 0; }
+.herd-search svg,
 .herd-mode svg,
 .herd-head .herd-session-switch svg { color: var(--muted); }
 
 /* A long session name yields to the computer title. */
-.herd-head .herd-session-switch { max-width: 40%; }
+.herd-head .herd-session-switch { max-width: 30%; min-width: 44px; }
+.herd-head .herd-session-switch svg { flex: none; }
+
+@media (max-width: 480px) {
+  .herd-head:is(.is-folded, :has(.herd-session-switch)) .herd-mode,
+  .herd-head.is-folded .herd-session-switch {
+    width: 44px;
+    justify-content: center;
+    padding: 0;
+    gap: 0;
+    span { display: none; }
+  }
+  .herd-head.is-folded .herd-attn-pill { overflow: hidden; text-overflow: ellipsis; }
+}
+.herd-attn-number { display: none; }
+@media (max-width: 375px) {
+  .herd-head-row { gap: 4px; }
+  .herd-head.is-folded .herd-head-row .herd-attn-pill {
+    width: 44px;
+    padding-inline: 4px;
+    span:first-child { display: none; }
+    .herd-attn-number { display: inline; }
+  }
+  .herd-head .herd-mode { min-width: 44px; justify-content: center; padding-inline: 8px; }
+}
+@media (max-width: 359px) {
+  .herd-head .herd-mode { width: 44px; padding: 0; gap: 0; }
+  .herd-head .herd-mode span { display: none; }
+}
 .herd-head .herd-session-switch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Folded shortcut back to the strip: fades and slides in from the right. */
 .herd-attn-pill {
   flex: none;
   max-width: 0;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0;
   overflow: hidden;
   border: 0;

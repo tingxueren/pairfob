@@ -1,8 +1,8 @@
 /* Search and jump.
 
    A modal like the others: the backdrop, the phone's bottom-anchored card and
-   the closed-state guard come from the shared overlay rules. Its entry points
-   live on the desk, where it is a panel under the top edge of the window; the
+   the closed-state guard come from the shared overlay rules. On a wide
+   layout it is a panel under the top edge of the window. The
    field, the list and the key hints are three stacked rows and only the list
    scrolls. */
 
@@ -46,6 +46,8 @@ dialog.modal.command-palette > form {
 @media (max-width: 899.98px) {
   dialog.modal.command-palette { max-height: calc(var(--vv-height, 100dvh) - 24px); padding: 0; overflow: hidden; }
   dialog.modal.command-palette[open] { display: flex; }
+  dialog.modal.command-palette:where(:not(.desk-form)) { margin-bottom: var(--kb, 0px); }
+  html[data-kb="open"] dialog.modal.command-palette:where(:not(.desk-form)) > form { padding-bottom: 0; }
   dialog.modal.command-palette > form { flex: 1 1 auto; }
 }
 
@@ -168,6 +170,7 @@ dialog.modal.command-palette > form {
   color: var(--muted);
 }
 
+.palette-heading { display: flex; align-items: baseline; gap: 6px; }
 .palette-copy { flex: 1 1 auto; min-width: 0; }
 
 .palette-name,

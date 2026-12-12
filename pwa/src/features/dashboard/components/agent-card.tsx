@@ -105,9 +105,11 @@ export function AgentCard({ card, actions, hoverActions = false, listed = false 
               <span className="sr-only">{card.pinnedLabel}</span>
             </> : null}
             <span className="card-name">{card.title}</span>
+            {card.hint ? <span className="pane-hint">{card.hint}</span> : null}
             <RemoteBadge machine={card.remoteMachine} />
           </span>
           <span className="card-meta">
+            {card.draft ? <span className="draft-mark">{t("draft.mark", { mode: card.draft })}</span> : null}
             {/* The word marks its own change: a status the agent reported, or one that can no longer be confirmed. */}
             {card.statusLabel ? <Swap on={card.statusLabel} className={`card-status is-${card.statusTone}`}>{card.statusLabel}</Swap> : null}
             {card.statusLabel && (step || card.line) ? <span aria-hidden="true"> · </span> : null}

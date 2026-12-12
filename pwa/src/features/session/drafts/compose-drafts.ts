@@ -1,6 +1,7 @@
 import { setOperationBusy, operationBusy } from "../../operations/capabilities-store";
 import { setTraceNote } from "../chat/trace-store";
-import { composeDraft, composeIME, setComposeDraft } from "../compose-store";
+import { recoveryOwner } from "../recovery/owner";
+import { composeDraft, composeIME, composeLive, setComposeDraft } from "../compose-store";
 import { currentDaemonId, currentHerdSession, liveSession } from "../../computers/catalog-store";
 import { phase } from "../../connection/connection-store";
 import { currentScreen, setScreen } from "../../../app/navigation-store";
@@ -65,6 +66,11 @@ export function currentComposeDraftScope(): ComposeDraftScope | null {
   };
 }
 
+function markOwner(scope: ComposeDraftScope): string | undefined {
+  if (scope.daemonId !== currentDaemonId() || scope.herdSession !== currentHerdSession()) return;
+  return recoveryOwner(scope.paneId)?.identity;
+}
+
 export function captureComposeDraft(): void {
   const scope = currentComposeDraftScope();
   if (!scope) return;
@@ -83,7 +89,7 @@ export function captureComposeDraft(): void {
     text: draft,
     error: "",
     revision: nextDraftRevision(),
-  });
+  }, draft && !composeIME() && (scope.mode === "agent" || !composeLive()) ? markOwner(scope) : undefined);
   clearParkedDraft(scope);
 }
 
@@ -102,7 +108,7 @@ export function appendPaneDraft(paneId: string, mode: ComposeInputMode, text: st
   const lead = !waiting ? "" : ownLine ? (waiting.endsWith("\n") ? "" : "\n") : /\s$/u.test(waiting) ? "" : " ";
   const fitted = fitOperationPrompt(`${waiting}${lead}${text}`);
   if (fitted.truncated) return false;
-  writeStoredDraft(scope, { text: fitted.text, error: "", revision: nextDraftRevision() });
+  writeStoredDraft(scope, { text: fitted.text, error: "", revision: nextDraftRevision() }, markOwner(scope));
   return true;
 }
 

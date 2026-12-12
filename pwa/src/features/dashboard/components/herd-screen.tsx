@@ -18,7 +18,7 @@ import { AttentionStrip, type AttentionReadAll, type AttentionUndo } from "./att
 import { HerdList } from "./herd-list";
 import { HostTitle } from "./host-title";
 import { useListKeys } from "./list-keys";
-import { RailFoot, RailHead, RailSearch } from "./rail-chrome";
+import { HomeSearch, RailFoot, RailHead, RailSearch } from "./rail-chrome";
 import { useRegridFocus } from "./regrid-focus";
 import { closeOpenSwipeRow, closeSwipeRowOutside } from "./swipe-row";
 
@@ -131,11 +131,13 @@ export function HerdScreen({
   actions,
   variant,
   resume,
+  overview,
 }: {
   view: HerdViewModel;
   actions: HerdActions;
   variant: "page" | "rail";
   resume?: React.ReactNode;
+  overview?: React.ReactNode;
 }) {
   const root = useRef<HTMLElement>(null);
   const reveal = useReveal(view, root);
@@ -241,6 +243,7 @@ export function HerdScreen({
         {explained ? null : <HerdBanners tone={view.status.tone} />}
         <div className="rail-list">
           {resume}
+          {overview}
           <HerdList view={view} actions={screenActions} variant="rail" />
         </div>
         <RailFoot view={view} actions={actions} />
@@ -257,12 +260,15 @@ export function HerdScreen({
           {view.attention.length ? (
             // Mounted while there is attention so it can fade in as the header
             // folds; unfolded, the strip below carries the same shortcut.
-            <Button className="herd-attn-pill" tabIndex={folded ? undefined : -1} aria-hidden={folded ? undefined : true}
+            <Button className="herd-attn-pill" aria-label={t("list.needsYou", { count: String(view.attention.length) })}
+              tabIndex={folded ? undefined : -1} aria-hidden={folded ? undefined : true}
               onClick={() => window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" })}>
-              {t("list.needsYou", { count: String(view.attention.length) })}
+              <span>{t("list.needsYou", { count: String(view.attention.length) })}</span>
+              <span className="herd-attn-number">{view.attention.length}</span>
             </Button>
           ) : null}
           <HerdSessionSwitch />
+          {view.groups.length ? <HomeSearch /> : null}
           {view.groups.length ? <GroupModeButton mode={view.listGroup} onOpen={actions.openGroupModeMenu} /> : null}
         </div>
         {/* A phone strip has room for little more than one ticket: its label opens them all, and "mark all read" with them. */}
@@ -273,6 +279,7 @@ export function HerdScreen({
       {explained ? null : <HerdBanners tone={view.status.tone} />}
       <AppNotice />
       {resume}
+      {overview}
       <HerdList view={view} actions={screenActions} variant="page" />
       {/* Empty or still reading: the list area owns the one create action (or none). */}
       {view.create && view.groups.length ? <TabAction>
