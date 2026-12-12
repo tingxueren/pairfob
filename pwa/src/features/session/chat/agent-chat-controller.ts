@@ -20,6 +20,7 @@ import { fitComposeHeight } from "../compose-size";
 import { clearNoticeForScope, showError, visibleNotice, type Notice } from "../../../app/notices-store";
 import { liveSession } from "../../computers/catalog-store";
 import { phase } from "../../connection/connection-store";
+import { noteRecoveryStep } from "../../connection/recovery-progress";
 import { batch } from "../../../app/domain-publication";
 import { isAgentChat, isFullTerminal, openPaneId, setAgentChat, setFullTerminal } from "../session-store";
 import { paneOwnerKey } from "../pane-owner";
@@ -441,6 +442,7 @@ async function performAgentTraceRefresh(older = false): Promise<boolean> {
   if (!session || !paneId || !isAgentChat() || !session.isConnected()) return false;
   if (chatSnapshot().agentTraceBusy) return false;
   if (older && !chatSnapshot().agentTraceNext) return false;
+  const recovery = session.connectionRecovery?.();
   const request = ++traceRequest;
   const ownerVersion = currentTraceOwnerVersion();
   const measureColdLoad = !older && chatSnapshot().agentTraceLoadState === "cold" && !chatSnapshot().agentTraceItems.length;
@@ -487,6 +489,7 @@ async function performAgentTraceRefresh(older = false): Promise<boolean> {
       if (retiredTrace(request, ownerVersion, session, paneId)) return false;
       changed = applied || changed;
       markAppPerformance("first-session-data");
+      if (!older && pulls === 0) noteRecoveryStep(liveSession(), recovery, "recovery_first_data", "AgentTrace");
       pulls += 1;
       // The cache is what a return visit paints, so every successful read
       // refreshes it even when nothing was drawn.

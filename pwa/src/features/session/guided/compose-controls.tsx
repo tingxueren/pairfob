@@ -4,6 +4,8 @@ import { t } from "../../../lib/i18n";
 import { MOTION_MS } from "../../../shared/ui/dom/motion";
 import { Button, Spinner, Swap } from "../../../shared/ui/primitives";
 import { useConnectionContact, useRuntime } from "../../connection/hooks";
+import { liveSession } from "../../computers/catalog-store";
+import { noteRecoveryStep } from "../../connection/recovery-progress";
 import { canInterruptAgent } from "../../connection/runtime-status";
 import { useAgentCard } from "../hooks";
 import { composeIME, composeStore } from "../compose-store";
@@ -357,6 +359,18 @@ export function SendButton({ kind: requested, percent, className, onSend, submit
   // exactly where the reader is aiming to send their first character.
   const kind = block ? "busy" : composing ? "send" : requested;
   const ref = useRef<HTMLButtonElement>(null);
+  const blockedOwner = useRef<ReturnType<typeof liveSession>>(null);
+  useLayoutEffect(() => {
+    const session = liveSession();
+    const previous = blockedOwner.current;
+    blockedOwner.current = block ? session : null;
+    // Measure the visible transition. A later first keystroke in an empty
+    // chat would measure the reader's think time instead of recovery.
+    if (!session || session !== previous || block || !ref.current || ref.current.disabled) return;
+    if (kind === "send" || kind === "enter") {
+      noteRecoveryStep(session, session.connectionRecovery?.(), "recovery_send_ready");
+    }
+  }, [block, kind, disabled, composing]);
   useSendPointer(ref, !composing && !disabled && longPressStops && kind === "send" && stopTarget ? () => startStop(stopTarget) : undefined);
   useEasedWidth(ref, kind);
   const { label, aria } = block ? {

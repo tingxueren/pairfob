@@ -61,6 +61,7 @@ import { adoptRetainedView, exchangeRetainedView, forgetRetainedView } from "./r
 import { pauseAttachmentTransfers } from "../session/attachments/attachments-store";
 import { markAppPerformance } from "../../lib/performance-marks";
 import { reloadComputers } from "./catalog-load";
+import { noteRecoveryStep } from "./recovery-progress";
 export { reloadComputers, type ReloadCatalogOptions } from "./catalog-load";
 
 export type LifecycleContext = {
@@ -341,6 +342,7 @@ export async function establish(
   // later switch, wake its parked connection before any runtime reads.
   if (networkOnline() && ctx.ports.documentVisible() && !session.isConnected()) session.reconnectNow("probe");
   if (!stillThisAttempt(attempt)) return;
+  if (retained) noteRecoveryStep(session, session.connectionRecovery?.(), "recovery_cached_view");
   if (activated.reused) void session.switchTransport(connectionStore.get().networkMode).catch(() => undefined);
   // The retained path already loaded it under the destination credential.
   if (!retained) reloadCompletionSeen();

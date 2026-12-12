@@ -27,6 +27,7 @@ import { invalidateAgentTraceOwner } from "../session/chat/trace-store";
 import { batch } from "../../shared/model/domain-store";
 import { ProtocolError, type LiveSession } from "../../lib/protocol/client";
 import { liveView, liveViewIsCurrent } from "./generations";
+import { noteRecoveryStep } from "./recovery-progress";
 
 export type SnapshotPorts = {
   currentLive(): LiveSession | null;
@@ -94,6 +95,7 @@ export async function refreshSnapshot(ports: SnapshotPorts): Promise<void> {
   // must prevent the old owner's RPC from firing at all.
   if (!viewIsCurrent(session, viewVersion, ports)) return;
   try {
+    const recovery = session.connectionRecovery?.();
     const snapshot = (await session.snapshot()) as SnapshotWire;
     if (!viewIsCurrent(session, viewVersion, ports)) return;
     noteSnapshotAt(ports.now());
@@ -126,6 +128,7 @@ export async function refreshSnapshot(ports: SnapshotPorts): Promise<void> {
     if (await ports.openPendingNotification(ports.openPane)) return;
     if (!viewIsCurrent(session, viewVersion, ports)) return;
     const screen = currentScreen();
+    if (screen === "home" || screen === "board") noteRecoveryStep(ports.currentLive(), recovery, "recovery_first_data", "Snapshot");
     const agents = dashboardStore.get().agents;
     if (screen === "pane") {
       // A pane the create just made is absent from a fold that started before

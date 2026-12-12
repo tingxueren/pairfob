@@ -45,6 +45,7 @@ const TOKENS = new Set((
   "boot connect pairing resuming live pick resume storage_unavailable bad_relay ok storage_error storage_timeout storage_security storage_unknown storage_empty online_hint_stale " +
   "unpaired invalid_credential bad_proof bad_signature fp_mismatch " +
   "recovery_start recovery_ready recovery_cancelled ice_terminal foreground_transport_failed terminal_open_start terminal_open_ready terminal_first_frame " +
+  "recovery_cached_view recovery_first_data recovery_send_ready TerminalFrame " +
   "connect_start warmup_start ws_open hello_sent route_bound hello_verified session_established session_ready connect_failed warmup_cancelled view_committed recovery_budget_exhausted " +
   "standby_ready unbound rate_limited " +
   "ice_gathered complete reflexive local partial ice_timeout " +

@@ -1,5 +1,6 @@
 import { bindCatalogSessionRestoration } from "../computers/cancel-add";
 import { markAppPerformance } from "../../lib/performance-marks";
+import { noteRecoveryStep } from "./recovery-progress";
 import { bindInactiveNetworkPreference } from "../settings/network-preference";
 import { backgroundSyncEnabled, localNotificationsEnabled } from "../settings/local-push";
 import { acceptDaemonVersion, markDaemonConfigIncompatible } from "../settings/daemon-update";
@@ -236,10 +237,18 @@ export function closeComputerSession(daemonId: string): void {
 
 export function setLiveNetworkAvailable(available: boolean): void {
   setPoolNetwork(available, lifecycle);
+  if (available) noteCachedView();
 }
 
 export function reconnectLiveSessions(reason: ReconnectReason = "probe"): void {
   reconnectPool(reason, lifecycle);
+  noteCachedView();
+}
+
+function noteCachedView(): void {
+  const session = liveSession();
+  if (!session || !dashboardStore.get().snapshotLoaded || connectionStore.get().phase !== "live") return;
+  noteRecoveryStep(session, session.connectionRecovery?.(), "recovery_cached_view");
 }
 
 export function syncInactiveTransportMode(mode: NetworkMode, active?: LiveSession): void {
@@ -497,6 +506,7 @@ async function performPaneRead(owner: PaneReadOwner, startedAt: number): Promise
     document.visibilityState === "hidden"
   ) return null;
   if (currentScreen() !== "pane" || owner.mode !== "guided") return null;
+  const recovery = session.connectionRecovery?.();
   try {
     const read = await session.paneRead(paneId, paneReadLines());
     if (!paneReadOwnerIsCurrent(owner) || currentScreen() !== "pane") return null;
@@ -505,6 +515,9 @@ async function performPaneRead(owner: PaneReadOwner, startedAt: number): Promise
     markAppPerformance("first-session-data");
     const same = nextHash !== "" && nextHash === sessionStore.get().paneHash && nextText === sessionStore.get().paneText;
     applyPaneRead(nextText, nextHash);
+    if (paneReadOwnerIsCurrent(owner) && currentScreen() === "pane") {
+      noteRecoveryStep(liveSession(), recovery, "recovery_first_data", "PaneRead");
+    }
     rememberPaneBuffer(paneId, nextText, nextHash);
     const acknowledged = acknowledgePaneCompletion(paneId);
     if (shouldPullStatus(!same, Date.now(), lastSnapshotAt())) void refreshSnapshot();

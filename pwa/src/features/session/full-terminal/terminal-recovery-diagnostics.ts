@@ -1,5 +1,7 @@
 import { recordConnectionDiagnostic } from "../../../lib/protocol/connection-diagnostics";
 import type { RecoveryClock } from "../../../lib/protocol/recovery-diagnostics";
+import { liveSession } from "../../computers/catalog-store";
+import { noteRecoveryStep } from "../../connection/recovery-progress";
 
 /** One bridge open and its first applied frame, not the screen's lifetime. */
 export class TerminalRecoveryDiagnostics {
@@ -11,6 +13,7 @@ export class TerminalRecoveryDiagnostics {
     if (this.painted) return;
     this.painted = true;
     this.record("terminal_first_frame");
+    noteRecoveryStep(liveSession(), this.recovery, "recovery_first_data", "TerminalFrame");
   }
   private record(event: string): void {
     if (this.recovery) recordConnectionDiagnostic({
