@@ -1,6 +1,7 @@
 import { isTurnHead, mergeAgentTraceSegments, submittedText } from "../../../lib/agent-trace-view";
-import { isTraceMarker, type AgentTraceItem, type AgentTracePage } from "../../../lib/operations";
+import { type AgentTraceItem, type AgentTracePage } from "../../../lib/operations";
 import { applyTrace, chatSnapshot, clearPendingTurn, type ChatRecord } from "./trace-store";
+import { retainedTracePrefix, sameTracePosition } from "./trace-continuity";
 
 function fingerprint(items: readonly AgentTraceItem[]): string {
   return JSON.stringify(items);
@@ -51,10 +52,7 @@ export function applyTracePage(page: AgentTracePage, older: boolean): boolean {
     return changed;
   }
   const kept = Math.max(0, current.agentTraceItems.length - current.agentTraceTail);
-  const priorTail = current.agentTraceItems.slice(kept);
-  const prefix = kept > 0 && traceSegmentsOverlap(priorTail, page.items)
-    ? current.agentTraceItems.slice(0, kept)
-    : [];
+  const prefix = kept > 0 ? retainedTracePrefix(current.agentTraceItems, page.items) : [];
   const merged = mergeAgentTraceSegments(prefix, page.items);
   const patch: Partial<ChatRecord> = {
     agentTraceItems: merged.items,
@@ -76,41 +74,6 @@ function absorbPending(items: readonly AgentTraceItem[]): void {
     if (progress) applyTrace({ promptProgress: { ...progress, phase: "recorded" } });
     clearPendingTurn();
   }
-}
-
-/** Tool outputs and live text may grow in place without moving the event itself. */
-function sameTracePosition(before: AgentTraceItem, after: AgentTraceItem): boolean {
-  if (before.type !== after.type) return false;
-  if (before.type === "tool" && after.type === "tool") {
-    return before.name === after.name && before.input === after.input && before.text === after.text;
-  }
-  const left = before.text || "";
-  const right = after.text || "";
-  return left === right || ((before.type === "assistant" || before.type === "thinking") && right.startsWith(left));
-}
-
-function traceSegmentsOverlap(before: readonly AgentTraceItem[], after: readonly AgentTraceItem[]): boolean {
-  for (let left = 0; left < before.length; left += 1) {
-    for (let right = 0; right < after.length; right += 1) {
-      let count = 0;
-      let agentEvent = false;
-      let marker = false;
-      while (
-        left + count < before.length && right + count < after.length &&
-        sameTracePosition(before[left + count], after[right + count])
-      ) {
-        const item = before[left + count];
-        agentEvent ||= !isTurnHead(item) && !isTraceMarker(item.type);
-        marker ||= isTraceMarker(item.type);
-        count += 1;
-      }
-      // Repeated prompts and textless markers ("/compact" then a compaction)
-      // recur after a branch/reset. A matching agent event, or two adjacent
-      // prompts, prove continuity strongly enough to keep the loaded prefix.
-      if (agentEvent || (count >= 2 && !marker)) return true;
-    }
-  }
-  return false;
 }
 
 function pendingBoundary(items: readonly AgentTraceItem[]): number {

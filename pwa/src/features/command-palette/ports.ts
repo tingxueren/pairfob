@@ -1,4 +1,4 @@
-import type { PaletteActionId, PaletteInput } from "./model/palette";
+import type { PaletteActionId, PaletteInput, PaletteSession } from "./model/palette";
 
 /**
  * What search-and-jump needs from the application.
@@ -14,6 +14,7 @@ export type CommandPalettePorts = {
   subscribe(listener: () => void): () => void;
   /** The list row's own open action, so a jump behaves as a click on the row. */
   openSession(paneId: string): void;
+  openOtherSession?(session: PaletteSession): void;
   /** The rail's own entry for that destination. */
   runAction(action: PaletteActionId): void;
   /**

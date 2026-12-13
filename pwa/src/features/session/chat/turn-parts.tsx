@@ -5,6 +5,7 @@ import type { AgentTraceItem } from "../../../lib/operations";
 import { MOTION_MS, playMove } from "../../../shared/ui/dom/motion";
 import { Button, CopyAck, Spinner, Swap } from "../../../shared/ui/primitives";
 import { useCopied } from "../copy-confirm";
+import { useDrawnChatSize } from "./chat-reading";
 
 export type TraceAnchorData = { "data-trace-anchor": string; "data-trace-ordinal": number; "data-trace-ordinal-end": number };
 
@@ -55,6 +56,7 @@ function PromptBubble({ text, at, anchorData, arriving }: {
 }) {
   const { body, files } = splitAttachments(text);
   const textRef = useRef<HTMLDivElement>(null);
+  const size = useDrawnChatSize();
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
   // Shutting, the lines stay drawn while the bubble closes over them: the clamp comes when it has.
@@ -63,8 +65,18 @@ function PromptBubble({ text, at, anchorData, arriving }: {
   useLayoutEffect(() => {
     const node = textRef.current;
     if (!node) return;
-    setLong(node.scrollHeight > lineHeight(node) * PROMPT_LINES + 2);
-  }, [body]);
+    const measure = () => setLong(node.scrollHeight > lineHeight(node) * PROMPT_LINES + 2);
+    measure();
+    let width = node.clientWidth;
+    const Watch = node.ownerDocument.defaultView?.ResizeObserver;
+    const observer = Watch ? new Watch(() => {
+      if (node.clientWidth === width) return;
+      width = node.clientWidth;
+      measure();
+    }) : null;
+    observer?.observe(node);
+    return () => observer?.disconnect();
+  }, [body, size]);
   // Opened: from the height the clamp gave it to the height of all its lines.
   useLayoutEffect(() => {
     const node = textRef.current;

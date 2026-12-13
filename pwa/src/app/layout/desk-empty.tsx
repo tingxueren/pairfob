@@ -21,6 +21,8 @@ import { AgentAvatar, Button } from "../../shared/ui/primitives";
 import { commandKOffered, useHardwareKeyboard } from "../input-mode";
 import { getLayout, layoutStore } from "../layout-store";
 import { navigationStore } from "../navigation-store";
+import { openOtherComputerSession, readOtherComputerSessions } from "../../pages/home/computer-search";
+import { subscribeCatalogProof } from "../../features/session/recovery/owner";
 
 /**
  * The desk's jump source: the herd, read through the home bridge, for the two
@@ -55,11 +57,12 @@ function readJump(): PaletteInput {
     view: buildHerdViewModel({ ...readHerdInput(readHerdAttention()), listGroup: "flat", drafts: draftMarks() }),
     activated: preferencesStore.get().paneActivated,
     currentPaneId: showsSession ? openPaneId() : "",
+    otherSessions: readOtherComputerSessions(),
   };
 }
 
 function subscribeJump(listener: () => void): () => void {
-  const releases = [updates.subscribe(listener), subscribeHerdAttention(listener), subscribeDraftMarks(listener)];
+  const releases = [updates.subscribe(listener), subscribeHerdAttention(listener), subscribeDraftMarks(listener), subscribeCatalogProof(listener)];
   return () => {
     for (const release of releases) release();
   };
@@ -69,6 +72,7 @@ provideCommandPalette({
   read: readJump,
   subscribe: subscribeJump,
   openSession: (paneId) => actions.openPaneFromCard(paneId, null),
+  openOtherSession: openOtherComputerSession,
   runAction(action) {
     if (action === "create") actions.createConversation();
     else if (action === "board") actions.openBoard();

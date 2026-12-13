@@ -11,39 +11,15 @@ import { CompactionDivider, PendingCard, ReplyActions, TurnHead, type TraceAncho
 import { NeedsYouCard } from "./needs-you";
 import { turnModels } from "./turn-models";
 import { WorkCard } from "./work-card";
-import { confirmCopyOn, layCopyFaces } from "../copy-confirm";
+import { confirmCopyOn } from "../copy-confirm";
 import { useDrawnChatSize } from "./chat-reading";
 import { useTurned } from "./use-turned";
 import { pinnedTail } from "./tail-glide";
+import { copiedCode, flushCodeBlockLayout, observeCodeBlocks } from "./code-block-layout";
+export { copiedCode } from "./code-block-layout";
 
 /** Copies `text`; resolves true once it is on the clipboard, so the pressed button can say so. */
 type CopyReply = (text: string, what?: "reply" | "code") => unknown;
-
-/** A code block as it is copied: the line break that ends the block is not code, and pasted into a shell it would run the line. */
-export function copiedCode(text: string): string {
-  return text.replace(/\r?\n$/, "");
-}
-
-/**
- * Where each block's copy button stands. A block of one line that fits beside
- * the button is a single row with the button at its end, and the line stops
- * short of it. Every other block (several lines, or one line longer than that
- * room) keeps a strip above its first line for the button, so the button never
- * covers code and a short block is not a tall one.
- */
-function layCodeBlocks(node: HTMLElement): void {
-  for (const frame of node.querySelectorAll<HTMLElement>(".md-code")) {
-    const pre = frame.querySelector("pre");
-    const button = frame.querySelector<HTMLElement>(".md-copy");
-    if (!pre || !button) continue;
-    const oneLine = !copiedCode(pre.textContent ?? "").includes("\n");
-    frame.classList.toggle("is-inline", oneLine);
-    if (!oneLine) continue;
-    frame.style.setProperty("--md-copy-w", `${button.offsetWidth}px`);
-    // Measured in the one-row form: a line that scrolls there has no room beside the button.
-    if (pre.scrollWidth > pre.clientWidth + 1) frame.classList.remove("is-inline");
-  }
-}
 
 /**
  * Give each code block in a sanitized reply its own copy button. The reply's
@@ -62,30 +38,8 @@ function useCodeCopy(html: string, onCopy?: CopyReply) {
   const markup = useMemo(() => ({ __html: html }), [html]);
   useLayoutEffect(() => {
     const node = root.current;
-    if (!node || !onCopy) return;
-    for (const pre of node.querySelectorAll("pre")) {
-      if (pre.parentElement?.classList.contains("md-code")) continue;
-      const frame = node.ownerDocument.createElement("div");
-      frame.className = "md-code";
-      const button = node.ownerDocument.createElement("button");
-      button.type = "button";
-      button.className = "md-copy";
-      layCopyFaces(button, t("reply.copyCode"), t("reply.copied"));
-      pre.replaceWith(frame);
-      frame.append(pre, button);
-    }
-    layCodeBlocks(node);
-    // The room beside the button follows the reply's width: a turned phone, the inspector opening.
-    const Observer = node.ownerDocument.defaultView?.ResizeObserver;
-    if (!Observer) return;
-    let width = node.clientWidth;
-    const observer = new Observer(() => {
-      if (node.clientWidth === width) return;
-      width = node.clientWidth;
-      layCodeBlocks(node);
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
+    if (!node || !onCopy || !node.querySelector("pre")) return;
+    return observeCodeBlocks(node);
     // A reading-size step redraws the words without moving the reply's edge, so
     // the width observer never fires: the one-row decision has to be remeasured here.
   }, [markup, onCopy, size]);
@@ -325,6 +279,10 @@ export function AgentStream({ items, working, waiting = false, stale = false, ve
   onCopyReply?: CopyReply; onOpenStep?: OpenStep; truncated?: boolean;
   older?: ReactNode; streamRef?: Ref<HTMLDivElement>; signature?: string;
 }) {
+  useDrawnChatSize();
+  // Child replies enqueue their blocks first. Measure them together before
+  // the screen restores its reading anchor or pins the latest reply.
+  useLayoutEffect(flushCodeBlockLayout);
   const turns = useMemo(() => groupAgentTurns(items), [items]);
   const slots = useMemo(() => turnSlots(turns), [turns]);
   const anchors = useMemo(() => turnAnchors(turns), [turns]);

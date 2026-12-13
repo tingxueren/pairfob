@@ -52,6 +52,23 @@ function titles(items: readonly PaletteItem[]): string[] {
 
 beforeEach(() => setLang("zh"));
 
+test("other computers stay after local matches and have distinct keys for identical pane ids", () => {
+  const source = input([agent("p1", "idle", { paneLabel: "Review" })]);
+  const local = buildPalette(source, "Review").items.find(item => item.type === "session")!;
+  if (local.type !== "session") throw new Error("missing session");
+  source.otherSessions = ["Studio", "Laptop"].map(name => ({ ...local,
+    key: `computer:${name}:p1`, computer: {
+      daemonId: name, name, current: false, credentialKey: name, sessionKey: "core", verifiedAt: 1000, proof: "tty",
+    },
+  }));
+  expect(buildPalette(source, "Review").items.filter(item => item.type === "session").map(item => item.key))
+    .toEqual(["session:p1", "computer:Studio:p1", "computer:Laptop:p1"]);
+  expect(buildPalette(source, "Laptop").sections.map(section => section.id)).toEqual(["computers"]);
+  expect(buildPalette(source, "").items.some(item => item.key.startsWith("computer:"))).toBeFalse();
+  source.otherSessions = source.otherSessions.map(item => ({ ...item, computer: { ...item.computer!, verifiedAt: 0 } }));
+  expect(buildPalette(source, "Review").items.filter(item => item.type === "session")).toHaveLength(1);
+});
+
 test("duplicate names get searchable hints shared with the list, including collapsed groups", () => {
   const agents = [
     agent("p2", "idle", { paneLabel: "Editor", tabLabel: "services" }),

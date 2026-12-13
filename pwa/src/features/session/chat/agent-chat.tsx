@@ -163,7 +163,7 @@ function AgentChatView({ includeBack, handlers }: AgentChatProps) {
     const session = computersStore.get().live;
     queueMicrotask(() => {
       if (!retired && computersStore.get().live === session && openPaneId() === paneId && isAgentChat()
-        && !chat.agentTraceBusy && chat.agentTraceLoadState === "cold") void refreshAgentTrace();
+        && !chat.agentTraceBusy && chat.agentTraceLoadState === "cold") void refreshAgentTrace(false, "initial");
     });
     return () => { retired = true; };
   }, [paneId, chat.agentTraceLoadState]);

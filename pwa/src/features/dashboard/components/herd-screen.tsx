@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../lib/i18n";
 import { Button } from "../../../shared/ui/primitives";
 import { MOTION_MS, motionMs, prefersReducedMotion } from "../../../shared/ui/dom/motion";
-import { rememberedScroll, useRememberedScroll } from "../../../shared/ui/dom/remembered-scroll";
+import { listOffset, useListPosition } from "./list-position";
 import { preferencesStore, setListGroupCollapsed } from "../../settings/preferences-store";
 // AppNotice is the connected App notice (chrome barrel seam); HerdBanners is the
 // connection feature's own pure banner component.
@@ -127,12 +127,14 @@ function useMinuteTick(active: boolean): void {
  * notice because the desk main pane owns notices for the open session.
  */
 export function HerdScreen({
+  scrollScope = "herd",
   view,
   actions,
   variant,
   resume,
   overview,
 }: {
+  scrollScope?: string;
   view: HerdViewModel;
   actions: HerdActions;
   variant: "page" | "rail";
@@ -145,12 +147,12 @@ export function HerdScreen({
   // A page returning past the fold renders folded from the start: folding after
   // the offset is restored would shrink the header above it and scroll
   // anchoring would pull the list up by the difference.
-  const [folded, setFolded] = useState(() => variant === "page" && rememberedScroll("herd") > FOLD_PX);
+  const [folded, setFolded] = useState(() => variant === "page" && listOffset(scrollScope) > FOLD_PX);
   const head = useRef<HTMLElement>(null);
   const { readAll, undo } = useReadAll(view, actions);
   useMinuteTick(view.groups.some(group => group.cards.some(card => card.ago !== "")));
   // The list keeps its place across tab switches and a trip into a session.
-  useRememberedScroll("herd", variant === "page");
+  useListPosition(root, scrollScope, variant === "page", !view.loading && view.groups.length > 0);
   useEffect(() => {
     if (variant !== "page") return;
     let frame = 0;

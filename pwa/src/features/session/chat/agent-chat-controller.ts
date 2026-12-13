@@ -80,7 +80,8 @@ function atBottom(el: HTMLElement): boolean {
   return glidingToTail(el) || pinnedTail(el) || el.scrollHeight - el.scrollTop - el.clientHeight < 32;
 }
 
-const TRACE_PAGE = 200;
+const TRACE_PAGE = 50;
+const OLDER_PAGE = 200;
 const OLDER_FILL_MAX = 4;
 let traceRequest = 0;
 
@@ -255,6 +256,7 @@ type TraceRefreshLane = {
   paneId: string;
   ownerKey: string;
   ownerVersion: number;
+  initial: boolean;
   trailing: boolean;
   promise: Promise<boolean>;
 };
@@ -278,7 +280,7 @@ export function retireAgentTraceRefreshes(): void {
  * trailing read; a replacement owner gets a fresh lane and never inherits it.
  * Older-page requests remain explicit and are never replayed automatically.
  */
-export async function refreshAgentTrace(older = false): Promise<boolean> {
+export async function refreshAgentTrace(older = false, intent: "refresh" | "initial" = "refresh"): Promise<boolean> {
   const session = liveSession();
   const paneId = openPaneId();
   const ownerKey = currentAgentTraceOwnerKey();
@@ -286,7 +288,7 @@ export async function refreshAgentTrace(older = false): Promise<boolean> {
   const current = traceLane;
   if (current && current.session === session && current.paneId === paneId && current.ownerKey === ownerKey
     && current.ownerVersion === currentTraceOwnerVersion()) {
-    if (!older) current.trailing = true;
+    if (!older && !(intent === "initial" && current.initial)) current.trailing = true;
     return older ? Promise.resolve(false) : current.promise;
   }
   const lane: TraceRefreshLane = {
@@ -294,6 +296,7 @@ export async function refreshAgentTrace(older = false): Promise<boolean> {
     paneId,
     ownerKey,
     ownerVersion: currentTraceOwnerVersion(),
+    initial: intent === "initial",
     trailing: false,
     promise: Promise.resolve(false),
   };
@@ -350,7 +353,7 @@ async function performAgentTraceRefresh(older = false): Promise<boolean> {
     let pulls = 0;
     const filling = !older;
     while (pulls < (filling ? OLDER_FILL_MAX : 1)) {
-      const page = await session.agentTrace(paneId, cursor, TRACE_PAGE);
+      const page = await session.agentTrace(paneId, cursor, cursor === null ? TRACE_PAGE : OLDER_PAGE);
       if (retiredTrace(request, ownerVersion, session, paneId)) return false;
       if (measureColdLoad && !measured) {
         track("pwa_agent_trace", {

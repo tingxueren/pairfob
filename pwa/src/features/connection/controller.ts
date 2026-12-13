@@ -432,7 +432,7 @@ export async function openPaneWithOwner(
     findAgent: (id) => dashboardStore.get().agents.find((item) => item.paneId === id)
       ?? (options?.agent?.paneId === id ? options.agent : undefined),
     commitView: source ? () => navigateWithTransition(commitView, { direction: "open", paneId, source }) : commitView,
-    refreshPane,
+    refreshPane: () => isAgentChat() ? refreshPaneRead({}, "initial").then(() => {}) : refreshPane(),
   });
 }
 
@@ -589,14 +589,14 @@ paneReads = createPaneReadLane({
   now: monotonicNow,
 });
 
-export async function refreshPaneRead(request: PaneRefreshRequest = {}): Promise<PaneReadObservation | null> {
+export async function refreshPaneRead(request: PaneRefreshRequest = {}, intent: "refresh" | "initial" = "refresh"): Promise<PaneReadObservation | null> {
   ensurePaneRefreshBound();
   const session = liveSession();
   const viewVersion = liveView();
   if (!session || !openPaneId() || !session.isConnected() || !networkOnline() || document.visibilityState === "hidden") return null;
   if (currentScreen() !== "pane" || isFullTerminal()) return null;
   if (isAgentChat()) {
-    const changed = await refreshAgentTrace();
+    const changed = await refreshAgentTrace(false, intent);
     if (changed && shouldPullStatus(true, Date.now(), lastSnapshotAt())) void refreshSnapshot();
     return null;
   }

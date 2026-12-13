@@ -20,6 +20,7 @@ export type PaletteInput = {
   activated: Readonly<Record<string, number>>;
   /** The session the main column shows now, or "". "Recent" leaves it out. */
   currentPaneId: string;
+  otherSessions?: readonly PaletteSession[];
 };
 
 export type PaletteSession = {
@@ -40,6 +41,15 @@ export type PaletteSession = {
   /** What the agent is doing or what its turn came to, when its computer reports it. */
   step: HerdCardView["step"];
   waiting: boolean;
+  computer?: {
+    daemonId: string;
+    name: string;
+    current: boolean;
+    credentialKey: string;
+    sessionKey: string;
+    verifiedAt: number;
+    proof: string | null;
+  };
 };
 
 export type PaletteActionId = "create" | "board" | "computers" | "settings";
@@ -71,7 +81,7 @@ export type PaletteFile = {
 export type PaletteItem = PaletteSession | PaletteAction | PaletteFile;
 
 export type PaletteSection = {
-  id: "waiting" | "recent" | "sessions" | "files" | "actions";
+  id: "waiting" | "recent" | "sessions" | "computers" | "files" | "actions";
   title: string;
   items: PaletteItem[];
 };
@@ -227,8 +237,18 @@ export function buildPalette(input: PaletteInput, rawQuery: string, files: reado
     .filter((match) => match.rank >= 0)
     .sort((left, right) => left.rank - right.rank)
     .map((match) => match.action);
+  const otherSessions = (input.otherSessions ?? [])
+    .filter(session => !!session.computer?.verifiedAt && !session.computer.current)
+    .map((session, index) => ({ session, index, rank: matchRank([
+      session.title, session.meta, session.hint ?? "", session.computer!.name,
+    ].map(field => field.toLowerCase()), query) }))
+    .filter(match => match.rank >= 0)
+    .sort((left, right) => left.rank - right.rank || left.index - right.index)
+    .slice(0, RESULT_LIMIT)
+    .map(match => match.session);
   return view([
     ...section("sessions", t("palette.sessions"), sessions),
+    ...section("computers", t("palette.otherComputers"), otherSessions),
     ...section("files", t("palette.files"), [...files]),
     ...section("actions", t("palette.actions"), matchedActions),
   ]);

@@ -1,6 +1,6 @@
 import { File, LayoutDashboard, Monitor, Plus, Search, Settings, X, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { t } from "../../lib/i18n";
+import { locale, t } from "../../lib/i18n";
 import { dialogClass } from "../../shared/ui/overlay/desk-form";
 import { useDialogLifecycle } from "../../shared/ui/overlay/dialog-lifecycle";
 import type { ModalController } from "../../shared/ui/overlay/modal";
@@ -43,6 +43,11 @@ function SessionCopy({ session }: { session: PaletteSession }) {
         <span className="palette-name">{session.title}</span>
         {session.hint ? <span className="pane-hint">{session.hint}</span> : null}
       </span>
+      {session.computer ? <span className="palette-meta palette-computer">
+        {session.computer.name}{" · "}{t("inbox.cached", { when: new Intl.DateTimeFormat(locale(), {
+          month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+        }).format(session.computer.verifiedAt) })}
+      </span> : null}
       <span className="palette-meta">
         {session.draft ? <span className="draft-mark">{t("draft.mark", { mode: session.draft })}</span> : null}
         {session.statusLabel ? <span className={`palette-status is-${session.statusTone}`}>{session.statusLabel}</span> : null}
@@ -131,7 +136,7 @@ export function CommandPalette({ modal, ports }: { modal: ModalController<Palett
   }, [activeId, leads]);
 
   const run = (item: PaletteItem) => {
-    if (item.type === "session") modal.close(() => ports.openSession(item.paneId));
+    if (item.type === "session") modal.close(() => item.computer ? ports.openOtherSession?.(item) : ports.openSession(item.paneId));
     else if (item.type === "file") modal.close(() => files?.open(item.path));
     else if (!item.disabled) modal.close(() => ports.runAction(item.action));
   };
@@ -163,6 +168,7 @@ export function CommandPalette({ modal, ports }: { modal: ModalController<Palett
       <div key={item.key} id={optionId(item.key)} role="option" aria-selected={selected} aria-disabled={disabled || undefined}
         className={`palette-row is-${item.type}${selected ? " is-active" : ""}`}
         data-pane-id={item.type === "session" ? item.paneId : undefined}
+        data-daemon-id={item.type === "session" ? item.computer?.daemonId : undefined}
         // The field keeps focus, and a resting pointer does not steal the
         // highlight when the list scrolls under it.
         onMouseDown={(event) => event.preventDefault()}

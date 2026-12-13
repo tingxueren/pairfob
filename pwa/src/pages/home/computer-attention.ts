@@ -5,7 +5,7 @@ import { t } from "../../lib/i18n";
 import { clearBoardReturn } from "../../features/board/layout-store";
 import { switchComputer } from "../../features/computers/actions";
 import {
-  attentionForComputer, matchesAttention, summaryForComputer,
+  attentionForComputer, summaryForComputer,
   type AttentionSource, type AttentionTarget, type ComputerAttention, type ComputerSummary,
 } from "../../features/dashboard/model/computer-attention";
 import { computers, credential, currentDaemonId, currentHerdSession } from "../../features/computers/catalog-store";
@@ -18,7 +18,7 @@ import { listPolicy } from "../../features/settings/preferences-store";
 
 /** A passive projection. The parked rows come from the same held session
  * that switching would use. An unseen or evicted computer is unknown. */
-function readComputers<T extends ComputerSummary>(
+export function readComputers<T extends ComputerSummary>(
   project: (source: AttentionSource, policy: ReturnType<typeof listPolicy>) => T,
 ): T[] {
   const pairs = computers();
@@ -75,13 +75,23 @@ function canFollow(): boolean {
 /** One user intent. The normal switch refreshes the runtime; a cached
  * picture never opens a pane or acknowledges a completion on its own. */
 export async function followComputerAttention(expected: ComputerAttention, target?: AttentionTarget): Promise<void> {
+  await followComputerResult(expected, target, readComputerAttention);
+}
+
+export async function followComputerResult(
+  expected: Pick<ComputerSummary, "daemonId" | "current" | "credentialKey" | "sessionKey">,
+  target: Pick<AttentionTarget, "paneId" | "proof"> | undefined,
+  read: () => Array<Pick<ComputerAttention, "daemonId" | "current" | "credentialKey" | "sessionKey" | "verifiedAt"> & {
+    targets: Array<Pick<AttentionTarget, "paneId" | "proof">>;
+  }>,
+): Promise<void> {
   const request = ++latest;
   if (!networkOnline()) {
     showStatus(t("inbox.offline"));
     return;
   }
   if (!canFollow()) return;
-  const before = readComputerAttention().find(row => row.daemonId === expected.daemonId);
+  const before = read().find(row => row.daemonId === expected.daemonId);
   if (!before || before.credentialKey !== expected.credentialKey || before.current !== expected.current
     || (target && (before.sessionKey !== expected.sessionKey || !before.targets.some(row =>
       row.paneId === target.paneId && row.proof === target.proof)))) {
@@ -106,8 +116,10 @@ export async function followComputerAttention(expected: ComputerAttention, targe
     if (latest !== request || currentScreen() !== "home") return;
   }
   if (!target || !canFollow() || currentDaemonId() !== expected.daemonId) return;
-  const fresh = readComputerAttention().find(row => row.current);
-  if (!matchesAttention(expected, target, fresh)) {
+  const fresh = read().find(row => row.current);
+  if (!fresh?.verifiedAt || fresh.daemonId !== expected.daemonId || fresh.credentialKey !== expected.credentialKey
+    || fresh.sessionKey !== expected.sessionKey || !target.proof
+    || !fresh.targets.some(row => row.paneId === target.paneId && row.proof === target.proof)) {
     showStatus(t(fresh?.verifiedAt ? "inbox.changed" : "inbox.checking"));
     return;
   }

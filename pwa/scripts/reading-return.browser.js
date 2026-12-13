@@ -58,7 +58,7 @@
   const stream = page.locator(".agent-stream:visible").first();
   const older = () => page.evaluate(() => window.readingFixture.older);
   const offset = () => stream.evaluate(s => {
-    const node = [...s.querySelectorAll("[data-trace-anchor]")].find(n => n.innerText.startsWith("Turn 20 "));
+    const node = [...s.querySelectorAll("[data-trace-anchor]")].find(n => n.innerText.startsWith("Turn 80 "));
     return node ? node.getBoundingClientRect().top - s.getBoundingClientRect().top : null;
   });
   const atTail = () => stream.evaluate(s => s.scrollHeight - s.scrollTop - s.clientHeight < 4);

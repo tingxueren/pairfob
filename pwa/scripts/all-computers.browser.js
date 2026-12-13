@@ -124,6 +124,50 @@
   await page.waitForFunction(() => window.allQA.read()[0].verifiedAt > 0);
   await page.waitForTimeout(310);
   check(await page.evaluate(() => window.allQA.nav.currentScreen() === "home"), "a newer gesture lost to the pending jump");
+  const search = async query => {
+    await press(page.locator(".herd-search:visible,.rail-search:visible").first());
+    const input = page.locator(".palette-input:visible");
+    await input.waitFor({ timeout: 4000 });
+    await page.waitForTimeout(290);
+    await input.fill(query);
+    await page.waitForTimeout(290);
+  };
+  const hits = page.locator(".palette-row.is-session:visible");
+  const priorSearch = await counts();
+  await search("Review");
+  check(await hits.count() === 4, "search missed a retained computer");
+  check(await hits.first().getAttribute("data-daemon-id") === null, "current computer did not lead search");
+  await page.locator(".palette-input:visible").fill("Laptop");
+  await page.waitForTimeout(290);
+  check(await hits.count() === 1 && await hits.first().getAttribute("data-daemon-id") ===
+    await page.evaluate(() => window.allQA.pairs[1].daemonId), "computer name did not find its sessions");
+  check(await page.locator(".palette-computer:visible").count() === 1, "cached result has no computer label");
+  check(await counts() === priorSearch, "search polled another computer");
+  check(await hits.first().evaluate(el => el.getBoundingClientRect().height >= 44 &&
+    document.documentElement.scrollWidth <= innerWidth), "cross-computer result layout");
+  await page.evaluate(() => window.allQA.connection.setNetworkOnline(false));
+  await press(hits.first());
+  await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+  await page.waitForTimeout(310);
+  check(await counts() === priorSearch && await page.evaluate(() => window.allQA.current() === 0),
+    "offline search switched computers");
+  await page.evaluate(() => {
+    window.allQA.connection.setNetworkOnline(true);
+    window.allQA.slots[1].owner++;
+  });
+  await search("Laptop");
+  await press(hits.first());
+  await page.waitForFunction(() => window.allQA.current() === 1);
+  await page.waitForTimeout(420);
+  check(await page.evaluate(() => window.allQA.nav.currentScreen() === "home"), "search opened a changed occupant");
+  await page.evaluate(async () => { await window.allQA.choose(0); });
+  await search("Laptop");
+  // The result must work from touch and from the palette's keyboard selection.
+  if (touch) await press(hits.first());
+  else await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.allQA.current() === 1 && window.allQA.nav.currentScreen() === "pane");
+  check(await page.evaluate(() => window.allQA.state.openPaneId() === window.allQA.pane), "search opened another pane");
+  await page.evaluate(async () => { await window.allQA.choose(0); });
   // Unpairing or changing the matched device must remove the old projection.
   check(await page.evaluate(async () => {
     const q = window.allQA;

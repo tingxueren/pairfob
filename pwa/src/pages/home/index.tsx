@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { capabilitiesStore } from "../../features/operations/capabilities-store";
-import { computersStore } from "../../features/computers/catalog-store";
+import { computersStore, currentHerdSession } from "../../features/computers/catalog-store";
 import { connectionStore } from "../../features/connection/connection-store";
 import { dashboardStore } from "../../features/dashboard/catalog-store";
 import { preferencesStore } from "../../features/settings/preferences-store";
@@ -77,10 +77,18 @@ export function useHerdAttentionCount(): number {
 
 export function HomePage() {
   const view = useHerdView();
-  return <HerdScreen view={view} actions={actions} variant="page" resume={<ResumePane view={view} actions={actions} />} overview={<AllComputers />} />;
+  const scope = listScope();
+  return <HerdScreen key={scope} scrollScope={scope} view={view} actions={actions} variant="page" resume={<ResumePane view={view} actions={actions} />} overview={<AllComputers />} />;
 }
 
 export function HomeRail() {
   const view = useHerdView();
-  return <HerdScreen view={view} actions={actions} variant="rail" resume={<ResumePane view={view} actions={actions} />} overview={<AllComputers />} />;
+  const scope = listScope();
+  return <HerdScreen key={scope} scrollScope={scope} view={view} actions={actions} variant="rail" resume={<ResumePane view={view} actions={actions} />} overview={<AllComputers />} />;
+}
+
+function listScope(): string {
+  const pair = computersStore.get().credential;
+  const prefs = preferencesStore.get();
+  return JSON.stringify([pair?.daemonId, pair?.deviceId, pair?.fp, currentHerdSession(), prefs.listGroup, prefs.listSort, prefs.showRemote]);
 }
