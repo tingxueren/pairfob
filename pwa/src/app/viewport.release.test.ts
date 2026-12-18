@@ -99,6 +99,41 @@ test("stale viewport disposer cannot reset the replacement keyboard listener/tim
   expect(timers.size).toBe(pending);
 });
 
+test("foreground and rotation samples notify only actual size changes and retire with the binding", () => {
+  const vv = Object.assign(new happy.EventTarget(), { scale: 1, height: 844, offsetTop: 0 });
+  const original = Object.getOwnPropertyDescriptor(window, "visualViewport");
+  Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
+  const changes: number[] = [];
+  const stop = bindVisualViewport(() => changes.push(vv.height));
+  try {
+    for (const type of ["pageshow", "orientationchange"]) {
+      window.dispatchEvent(new happy.Event(type));
+    }
+    document.dispatchEvent(new happy.Event("visibilitychange"));
+    fireFrames();
+    for (const callback of [...timers.values()]) callback();
+    expect(changes).toEqual([]);
+
+    vv.height = 525;
+    window.dispatchEvent(new happy.Event("pageshow"));
+    fireFrames();
+    for (const callback of [...timers.values()]) callback();
+    expect(changes).toEqual([525]);
+
+    stop();
+    vv.height = 844;
+    window.dispatchEvent(new happy.Event("pageshow"));
+    window.dispatchEvent(new happy.Event("orientationchange"));
+    document.dispatchEvent(new happy.Event("visibilitychange"));
+    fireFrames();
+    expect(changes).toEqual([525]);
+  } finally {
+    stop();
+    if (original) Object.defineProperty(window, "visualViewport", original);
+    else Reflect.deleteProperty(window, "visualViewport");
+  }
+});
+
 test("retired viewport native listener is removed while replacement receives one resize", () => {
   let a = 0;
   let b = 0;

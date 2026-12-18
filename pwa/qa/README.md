@@ -86,6 +86,18 @@ The bun-side smoke (`pwa/test-support/qa-app-smoke.test.ts`) drives all 129 scen
 
 Important gaps and limits:
 
+`scripts/qa-standalone-pwa.cjs` runs against a loopback Vite server (default
+`http://127.0.0.1:5209`, override with `PAIRFOB_QA_URL`). It checks browser and
+installed modes with touch at 390, 820 and 1024 pixels, and mouse/keyboard at
+1440 pixels: cold-launch height, keyboard clearance, foreground recovery,
+draft/input preservation and page overflow. It also walks chat, home,
+settings, files, pairing and the complete terminal. Run with
+`node scripts/qa-standalone-pwa.cjs`; `PAIRFOB_QA_BROWSERS=chromium,webkit`
+includes WebKit when its runtime dependencies are installed. Reports and
+screenshots go to `.dev/standalone-pwa-qa/`. Standalone and visual viewport
+metrics are simulated; safe-area painting, the system keyboard and physical
+iPhone acceptance remain separate.
+
 The `home-notifications` scene uses the production post-pair invitation and a
 locally denied permission request. `scripts/qa-notifications.mjs`, piped to
 `ego-browser nodejs` with an existing task-space id, checks touch at 390, 820
