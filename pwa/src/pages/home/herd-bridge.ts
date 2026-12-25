@@ -52,6 +52,7 @@ import { haptic } from "../../shared/ui/dom/feedback";
 import { herdLivenessModel, herdStatusModel } from "../../features/dashboard/model/herd-status";
 import { buildHerdViewModel, herdAttentionCount, STATUS_JOIN, type HerdHostView, type HerdModelInput, type HerdStatus, type HerdViewModel } from "../../features/dashboard/model/herd-view";
 import { morphingPane } from "../../app/transition";
+import { openDesktop } from "../../app/desktop-nav";
 import { openBoard } from "../board/board-bridge";
 import { boardStore, clearBoardReturn } from "../../features/board/layout-store";
 import { navigationStore } from "../../app/navigation-store";
@@ -244,6 +245,8 @@ export function readHerdHost(status: HerdStatus): HerdHostView {
     p2pEnabled: connection.p2pEnabled,
     networkMode: connection.networkMode,
     lastP2PAttempt: connection.lastP2PAttempt,
+    lastP2PFailure: connection.lastP2PFailure,
+    lastP2PCandidates: connection.lastP2PCandidates,
   });
   // The rail's head: the green dot already says connected, and the path in use
   // comes before the preference it fell back from.
@@ -317,6 +320,8 @@ export function readHerdInput(painted: HerdPaint): HerdModelInput {
     createConversation: capabilityEnabled("create_conversation"),
     operationBusy: operationBusy(),
     morphingPaneId: morphingPane(),
+    viewDesktop: capabilityEnabled("view_desktop"),
+    desktopOpen: navigationStore.get().screen === "desktop",
     boardOpen: navigationStore.get().screen === "board",
     settingsOpen: SETTINGS_SCREENS.has(navigationStore.get().screen),
     boardTabId: boardStore.get().boardTabId,
@@ -435,6 +440,7 @@ export function herdActionPorts(): HerdActionPorts {
     canOpenMenu: () => !operationBusy() && liveSession()?.isConnected() === true,
     forgetBoardReturn: clearBoardReturn,
     toggleGroup: toggleHerdGroup,
+    openDesktop,
     openBoard: () => {
       void openBoard();
     },

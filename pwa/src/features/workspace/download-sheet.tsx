@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../lib/i18n";
+import { p2pFailureReason } from "../../lib/p2p-diagnostics";
 import { ProtocolError } from "../../lib/protocol/errors";
 import type { LiveSession } from "../../lib/protocol/client";
 import { recordConnectionDiagnostic } from "../../lib/protocol/connection-diagnostics";
 import { DOWNLOAD_CHUNK_BYTES, DOWNLOAD_MAX_BYTES, type WorkspaceDownloadOpen } from "../../lib/protocol/workspace-download";
 import type { ActionSheetController } from "../../shared/ui/overlay/action-sheet";
 import { Button } from "../../shared/ui/primitives";
+import { connectionStore } from "../connection/connection-store";
 import { formatBytes } from "./format";
 import { ensureServiceWorkerControl, serviceWorkerDownloadSupported, startServiceWorkerDownload, type ServiceWorkerDownload } from "./download-pump";
 import { SHARE_MAX_BYTES, canOpenOnDevice, isShareCancel, openOnDevice, shareCandidate } from "./download-share";
-import { fileSystemAccessAvailable, isPickerCancel, pickFileSink, type DownloadSink } from "./download-writer";
+import { fileSystemAccessAvailable, isPickerCancel, nativeDownloadAvailable, openNativeFileSink, pickFileSink, type DownloadSink } from "./download-writer";
 import "./workspace-download.scss";
 
 type Phase = "opening" | "ready" | "saving" | "done" | "error";
@@ -31,10 +33,15 @@ function displayBytes(size: number): string {
   return size >= 1 << 30 ? `${(size / (1 << 30)).toFixed(1)} GiB` : formatBytes(size);
 }
 
+function p2pRefusalMessage(): string {
+  const hint = p2pFailureReason(connectionStore.get(), { detectUnsupported: true, includeConfigState: true });
+  return hint ? `${t("workspace.download.p2p")} ${hint}` : t("workspace.download.p2p");
+}
+
 function downloadMessage(error: unknown, size: number): string {
   if (error instanceof ProtocolError) {
     switch (error.code) {
-      case "p2p_required": return t("workspace.download.p2p");
+      case "p2p_required": return p2pRefusalMessage();
       case "unknown_op": return t("workspace.download.update");
       case "too_large": return t("workspace.download.tooLarge", { size: displayBytes(size), cap: displayBytes(DOWNLOAD_MAX_BYTES) });
       case "conflict":
@@ -154,7 +161,7 @@ export function DownloadPanel({ session, paneId, path, root, fallbackSize, modal
     // Holding the bytes is the whole price of "open or share", so nothing is
     // kept for a file too large to hand over, or for a browser that cannot
     // take one.
-    const keepForShare = shareCandidate() && info.size <= SHARE_MAX_BYTES;
+    const keepForShare = !nativeDownloadAvailable() && shareCandidate() && info.size <= SHARE_MAX_BYTES;
     const parts: Uint8Array<ArrayBuffer>[] = [];
     const finishDone = () => {
       let share: File | null = null;
@@ -187,6 +194,8 @@ export function DownloadPanel({ session, paneId, path, root, fallbackSize, modal
         throw new ProtocolError("conflict", "download chunk mismatch");
       }
       offset += chunk.length;
+      if (offset > info.size) throw new ProtocolError("conflict", "download size mismatch");
+      if (chunk.eof && offset !== info.size) throw new ProtocolError("conflict", "download size mismatch");
       if (keepForShare) parts.push(new Uint8Array(chunk.bytes));
       reportProgress(offset);
       return { bytes: chunk.bytes, eof: chunk.eof };
@@ -204,8 +213,11 @@ export function DownloadPanel({ session, paneId, path, root, fallbackSize, modal
             return;
           }
           // A WebView can expose the API and still refuse the picker. Fall
-          // through to the service-worker route instead of failing here.
+          // through to the native or service-worker route instead of failing here.
         }
+      }
+      if (!sink && nativeDownloadAvailable()) {
+        sink = await openNativeFileSink({ name, mime: info.mime, size: info.size });
       }
       if (sink) {
         if (!aliveRef.current || cancelRef.current) {
@@ -231,6 +243,7 @@ export function DownloadPanel({ session, paneId, path, root, fallbackSize, modal
         pumpRef.current = pump;
         await pump.promise;
         pumpRef.current = null;
+        if (offset !== info.size) throw new ProtocolError("conflict", "download size mismatch");
         finishDone();
         return;
       }

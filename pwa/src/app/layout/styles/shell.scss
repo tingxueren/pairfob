@@ -19,14 +19,14 @@
   }
 
   @media (display-mode: standalone) {
-    #app:not(.session):not(.desk) {
+    #app:not(.session):not(.desk):not(.desktop) {
       min-height: 100%;
       min-height: 100vh;
     }
   }
 
-  // Fixed session/column shells must still shrink above the software keyboard.
-  html[data-standalone="1"] #app:not(.session):not(.desk) {
+  // Fixed session/column/desktop shells must still shrink above the software keyboard.
+  html[data-standalone="1"] #app:not(.session):not(.desk):not(.desktop) {
     min-height: 100%;
     min-height: 100vh;
   }

@@ -86,9 +86,11 @@ export class ComputerSessions {
     let connected: LiveSession | null = null;
     let pendingAttempt: FinishedP2PAttemptObservation | null = null;
     const session = await connect(pair, (observation) => {
-      const { result, extra } = observation;
+      const { result, extra, candidates } = observation;
       if (result === "cancelled") return;
-      const attempt: FinishedP2PAttemptObservation = { result, extra };
+      const attempt: FinishedP2PAttemptObservation = candidates !== undefined
+        ? { result, extra, candidates }
+        : { result, extra };
       pendingAttempt = attempt;
       if (!connected) return;
       const current = this.entries.get(pair.daemonId);

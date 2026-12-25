@@ -1,7 +1,7 @@
 import { PREVIEW_HEADERS, PREVIEW_PATH } from "./preview-policy";
 import { handleAdmin } from "./admin.ts";
 import { appCorsHeaders, appPreflight, hasAppOrigin, isAllowedClientOrigin, withCors } from "./app-origin.ts";
-import { CSP, CSP_SITE, DAEMON_ID_RE, PROTOCOL, SUBPROTOCOL } from "./constants.ts";
+import { CSP_PAIR, CSP_SITE, DAEMON_ID_RE, PROTOCOL, SUBPROTOCOL } from "./constants.ts";
 import { handleEnroll } from "./enroll.ts";
 import { handleEvents, observeDocument } from "./events.ts";
 import { isLiveDaemon } from "./d1.ts";
@@ -19,7 +19,7 @@ import {
   wantsUpgrade,
   withSecurity,
 } from "./http.ts";
-import { allowSessionIP } from "./limits.ts";
+import { allowSessionIP, allowTicketUpgradeIP } from "./limits.ts";
 import { daemonUpgrade } from "./daemon-heartbeat.ts";
 import { Typ } from "./envelope.ts";
 import { observeError, observeRelayFrame, observeUpgrade } from "./metrics.ts";
@@ -27,6 +27,61 @@ import { handlePairIntent } from "./pair-intent.ts";
 import { handleRekey } from "./rekey.ts";
 
 const PLACEHOLDER = `<!doctype html><meta charset="utf-8"><title>Pairfob</title><h1>Pairfob</h1><p>Hosted origin. Production packs pwa/dist into the Worker's assets.</p>`;
+
+type IceServerConfig = { urls: string | string[] };
+
+// Public /api/config may return unauthenticated STUN endpoints only. Static
+// TURN credentials in Worker vars are never exposed on an unauthenticated path.
+const STUN_URL_RE = /^stuns?:[^/\s?#]+$/i;
+const TURN_URL_RE = /^turns?:[^\s]+$/i;
+
+function parseIceServersEnv(raw: string | undefined): IceServerConfig[] | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+  const out: IceServerConfig[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+    const record = item as Record<string, unknown>;
+    if (record.username !== undefined && typeof record.username !== "string") return undefined;
+    if (record.credential !== undefined && typeof record.credential !== "string") return undefined;
+    let urlList: string[];
+    let isList = false;
+    if (typeof record.urls === "string") {
+      const trimmed = record.urls.trim();
+      if (!trimmed) return undefined;
+      urlList = [trimmed];
+    } else if (Array.isArray(record.urls) && record.urls.length > 0) {
+      isList = true;
+      urlList = [];
+      for (const u of record.urls) {
+        if (typeof u !== "string" || !u.trim()) return undefined;
+        urlList.push(u.trim());
+      }
+    } else {
+      return undefined;
+    }
+    let hasTurn = false;
+    for (const u of urlList) {
+      if (STUN_URL_RE.test(u)) continue;
+      if (TURN_URL_RE.test(u)) {
+        hasTurn = true;
+        continue;
+      }
+      return undefined;
+    }
+    if (hasTurn || record.username !== undefined || record.credential !== undefined) {
+      continue;
+    }
+    out.push({ urls: isList ? urlList : urlList[0] });
+  }
+  return out.length > 0 ? out : undefined;
+}
 
 /** Public paths the native shell reads cross-origin. */
 const APP_CORS_PATHS = new Set([
@@ -65,8 +120,14 @@ export async function handleFetch(req: Request, env: Env): Promise<Response> {
   }
 
   if (path === "/api/config" && req.method === "GET") {
-    return jsonResponse(build, 200, { protocol: PROTOCOL, build, p2p: env.P2P_OPEN === "1" },
-      { ...noStore(), ...appCorsHeaders(req, env) });
+    const iceServers = parseIceServersEnv(env.ICE_SERVERS);
+    const body: { protocol: number; build: string; p2p: boolean; ice_servers?: IceServerConfig[] } = {
+      protocol: PROTOCOL,
+      build,
+      p2p: env.P2P_OPEN === "1",
+    };
+    if (iceServers) body.ice_servers = iceServers;
+    return jsonResponse(build, 200, body, { ...noStore(), ...appCorsHeaders(req, env) });
   }
 
   if (path === "/v2/enroll") return handleEnroll(req, env);
@@ -86,7 +147,9 @@ export async function handleFetch(req: Request, env: Env): Promise<Response> {
   // bytes. If the request reaches the origin the worker is not controlling the
   // page; never hand the app shell back as a file.
   if (path.includes("/__pairfob_download__/")) {
-    return new Response("download stream unavailable", { status: 404, headers: noStore() });
+    const headers = new Headers(noStore());
+    applySecurityHeaders(headers, build);
+    return new Response("download stream unavailable", { status: 404, headers });
   }
 
   // Neither the public pack nor the self-hosted relay serves repository
@@ -141,8 +204,12 @@ async function routeWs(req: Request, env: Env, url: URL, build: string): Promise
     return unpairedJson(build, noStore());
   }
 
-  if (!wantsUpgrade(req) && req.method !== "GET") {
+  if (req.method !== "GET") {
     return errorJson(build, 405, "bad_token", noStore());
+  }
+
+  if (!wantsUpgrade(req)) {
+    return errorJson(build, 426, "unbound", { ...noStore(), "Sec-WebSocket-Protocol": SUBPROTOCOL });
   }
 
   if (!offeredSubprotocol(req, SUBPROTOCOL)) {
@@ -165,21 +232,23 @@ async function routeWs(req: Request, env: Env, url: URL, build: string): Promise
     return errorJson(build, 403, "forbidden", noStore());
   }
 
-  if (!await isLiveDaemon(env.DB, daemonId)) {
-    return errorJson(build, 400, "bad_token", noStore());
-  }
-
-  // Daemons and ticketless clients both take a pending hello slot in the room.
-  // One shared per-IP budget keeps a single address from filling
-  // MAX_PENDING_HELLO across both roles, while a real daemon reconnect stays far
-  // below the cap. Ticket-bearing client upgrades are single-use and skip it.
+  // Enforce per-IP upgrade budgets before D1/DO access so floods with bogus
+  // daemon_id or arbitrary pair_ticket= values cannot wake storage. Daemons and
+  // ticketless clients share the session budget; ticket-bearing upgrades use a
+  // separate per-IP budget so daemon reconnects do not starve pairing.
   const ticket = url.searchParams.get("pair_ticket");
   const ticketlessClient = role === "client" && (ticket === null || ticket === "");
-  if (role === "daemon" || ticketlessClient) {
-    if (!allowSessionIP(clientIP(req), Date.now())) {
-      observeError(env, "rate_limited", daemonId);
-      return errorJson(build, 429, "rate_limited", noStore());
-    }
+  const ip = clientIP(req);
+  const allowed = role === "daemon" || ticketlessClient
+    ? allowSessionIP(ip, Date.now())
+    : allowTicketUpgradeIP(ip, Date.now());
+  if (!allowed) {
+    observeError(env, "rate_limited", daemonId);
+    return errorJson(build, 429, "rate_limited", noStore());
+  }
+
+  if (!await isLiveDaemon(env.DB, daemonId)) {
+    return errorJson(build, 400, "bad_token", noStore());
   }
 
   const stub = env.DAEMON_ROOM.get(env.DAEMON_ROOM.idFromName(daemonId));
@@ -298,7 +367,11 @@ function staticAssetHeaders(path: string, ok: boolean, contentType: string | nul
   if (path === PREVIEW_PATH) return PREVIEW_HEADERS;
   if (isPairAppPath(path)) {
     // qr-scanner's fallback decoder starts a blob Worker in this document.
-    return { "Content-Security-Policy": CSP.replace("worker-src 'self';", "worker-src 'self' blob:;"), "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store, no-transform" };
+    return {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store, no-transform",
+      "Content-Security-Policy": CSP_PAIR,
+    };
   }
   if (isDemoAppPath(path)) {
     return { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store, no-transform" };

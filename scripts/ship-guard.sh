@@ -254,3 +254,113 @@ pairfob_require_desktop_dir() {
     }
   fi
 }
+
+# Resolve the 64-hex Ed25519 release public key shared by desktop build and
+# publish scripts. Accepts PAIRFOB_RELEASE_PUBKEY (hex or file path) and/or
+# PAIRFOB_RELEASE_PUBLIC_KEY_HEX (hex); if both are set they must agree.
+# An explicitly set variable never silently falls back to the default key file.
+pairfob_resolve_release_pubkey() {
+  local label="${1:-release}"
+  local raw_pub="${PAIRFOB_RELEASE_PUBKEY-}"
+  local raw_hex="${PAIRFOB_RELEASE_PUBLIC_KEY_HEX-}"
+  local has_pub=0 has_hex=0
+  [[ -n "${PAIRFOB_RELEASE_PUBKEY+x}" ]] && has_pub=1
+  [[ -n "${PAIRFOB_RELEASE_PUBLIC_KEY_HEX+x}" ]] && has_hex=1
+
+  local val_pub="" val_hex=""
+  if (( has_pub )); then
+    if [[ -f "$raw_pub" ]]; then
+      val_pub="$(tr -d '[:space:]' <"$raw_pub")"
+    else
+      val_pub="$(printf '%s' "$raw_pub" | tr -d '[:space:]')"
+    fi
+    if [[ ! "$val_pub" =~ ^[0-9a-fA-F]{64}$ ]]; then
+      echo "$label: PAIRFOB_RELEASE_PUBKEY is not a valid 64-hex Ed25519 public key or key file" >&2
+      return 1
+    fi
+    val_pub="$(printf '%s' "$val_pub" | tr '[:upper:]' '[:lower:]')"
+  fi
+  if (( has_hex )); then
+    val_hex="$(printf '%s' "$raw_hex" | tr -d '[:space:]')"
+    if [[ ! "$val_hex" =~ ^[0-9a-fA-F]{64}$ ]]; then
+      echo "$label: PAIRFOB_RELEASE_PUBLIC_KEY_HEX is not a valid 64-hex Ed25519 public key" >&2
+      return 1
+    fi
+    val_hex="$(printf '%s' "$val_hex" | tr '[:upper:]' '[:lower:]')"
+  fi
+  if (( has_pub && has_hex )); then
+    if [[ "$val_pub" != "$val_hex" ]]; then
+      echo "$label: PAIRFOB_RELEASE_PUBKEY and PAIRFOB_RELEASE_PUBLIC_KEY_HEX disagree" >&2
+      return 1
+    fi
+    printf '%s\n' "$val_pub"
+    return 0
+  fi
+  if (( has_pub )); then
+    printf '%s\n' "$val_pub"
+    return 0
+  fi
+  if (( has_hex )); then
+    printf '%s\n' "$val_hex"
+    return 0
+  fi
+
+  local default_file="$HOME/.config/pairfob/release-signing.pub"
+  if [[ -f "$default_file" ]]; then
+    local val_default
+    val_default="$(tr -d '[:space:]' <"$default_file")"
+    if [[ "$val_default" =~ ^[0-9a-fA-F]{64}$ ]]; then
+      printf '%s\n' "$(printf '%s' "$val_default" | tr '[:upper:]' '[:lower:]')"
+      return 0
+    fi
+  fi
+  cat >&2 <<EOF
+$label needs the Ed25519 public key that updates trust.
+  PAIRFOB_RELEASE_PUBKEY=<64 hex characters, or a file containing them>
+  or PAIRFOB_RELEASE_PUBLIC_KEY_HEX=<64 hex characters>
+  or $default_file
+Generate a key pair once with: ./scripts/release-keygen.sh
+EOF
+  return 1
+}
+
+# Verify that every desktop executable in a staging directory embeds the exact
+# Ed25519 release public key used to sign the manifest. Because platforms can be
+# built on separate machines and combined in one directory, checking the actual
+# binary bytes catches mismatched keys before publication.
+pairfob_require_desktop_pubkey() {
+  local dir="${1:-}"
+  local pubkey="${2:-}"
+  pubkey="$(printf '%s' "$pubkey" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+  if [[ ! "$pubkey" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "pairfob_require_desktop_pubkey: invalid 64-hex public key" >&2
+    return 1
+  fi
+  if [[ ! -d "$dir" ]]; then
+    echo "missing desktop release directory $dir" >&2
+    return 1
+  fi
+  local found=0 path
+  for path in "$dir"/pairfob-desktop-*; do
+    if [[ ! -e "$path" && ! -L "$path" ]]; then
+      continue
+    fi
+    found=$((found + 1))
+    if ! python3 - "$path" "$pubkey" <<'PY'
+import sys
+path, key = sys.argv[1], sys.argv[2].encode("ascii")
+with open(path, "rb") as fh:
+    data = fh.read()
+if key not in data:
+    sys.stderr.write(f"desktop binary {path} does not embed release public key {sys.argv[2][:16]}...\n")
+    sys.exit(1)
+PY
+    then
+      return 1
+    fi
+  done
+  if (( found == 0 )); then
+    echo "desktop release has no platform binary: $dir" >&2
+    return 1
+  fi
+}

@@ -28,7 +28,7 @@ Match the English Pairfob string on screen:
 | Herdr isn't running on the computer | The machine is up, but Herdr quit. Open Herdr; Pairfob recovers automatically |
 | No sessions on … yet | Connected, but there is no session yet — create one or open a terminal on the computer |
 | Enter the full pairing code shown on the computer | Hand entry is 8+6 glyphs |
-| The pairing code is not complete: 14 characters needed | Include the locator |
+| Remaining characters | Enter all three groups shown on the computer (14 characters in total) |
 | The pairing code is too long: it should have 14 characters | Keep only the 14 the computer shows |
 | That pairing code is spent or expired | `pairfob pair` again on the computer |
 | That pairing code is incorrect | Use the code being printed now; do not edit the old one |
@@ -89,10 +89,10 @@ If no daemon is running, `pairfob run` starts it in the foreground. Check
 Access to other apps' data and access to Downloads, Desktop or Documents are
 different permissions. Some app-container consent lasts only for the running
 process, so restarting the daemon can prompt again. Release builds are signed
-with a stable Pairfob certificate, so installing a later version keeps those
-grants. Switching from an older ad-hoc build, or from a different signing
-identity, can require one new grant. Locally built ad-hoc executables may lose
-grants on every replacement.
+with the project's stable self-signed `Pairfob Daemon Signing` certificate, so
+installing a later version keeps those grants. Switching from an older ad-hoc
+build, or from a different signing identity, can require one new grant. Locally
+built ad-hoc executables may lose grants on every replacement.
 
 Terminal and chat do not require access to Photos, screen recording,
 Accessibility or Input Monitoring. File features access the selected workspace;

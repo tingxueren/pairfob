@@ -25,7 +25,7 @@ Pairfob 不会安装或登录 AI Agent。使用前请先在电脑上安装并登
 curl -fsSL https://pairfob.com/install.sh | sh -s -- --non-interactive
 ```
 
-`--non-interactive` 禁止询问，仍默认补齐缺少的 Herdr。使用 `--no-install-herdr` 可在缺失时直接失败。`--skip-herdr-check` 可用于仅安装或离线准备，但不会显示会话已就绪。`--no-service` 不代表跳过 Herdr 检查；离线拷贝使用 `--no-service --no-enroll --skip-herdr-check`。
+`--non-interactive` 禁止询问，仍默认补齐缺少的 Herdr。使用 `--no-install-herdr` 可在缺失时直接失败。`--runtime auto|herdr|core` 用于选择 Herdr 或 `herdr-core`（`hc`）；`auto`（默认）在存在 Herdr 时优先使用，否则选用 `herdr-core`。`--skip-runtime-check`（兼容别名 `--skip-herdr-check`）可跳过运行时检查，但不会声明会话已就绪。`--no-service` 不代表跳过运行时检查；离线拷贝使用 `--no-service --no-enroll --skip-runtime-check`。
 
 安装后可运行 `pairfob setup` 再检查并启动 Herdr，或 `pairfob setup --install-herdr` 补齐缺少的依赖。`pairfob doctor` 只诊断，不安装、不启动。旧协议、启动失败、无效的 `HERDR_BIN` 或 socket 配置都需要修复后再继续；不会自动升级或重启已有 Herdr 会话。Pairfob 只自动启动默认服务；设置 `PAIRFOB_HERDR_AUTOSTART=0` 时，需要自行启动配置的 Herdr 服务。自动启动的限制见 [命名 Herdr 会话](/zh/app#命名-herdr-会话)。
 
@@ -42,12 +42,13 @@ curl -fsSL https://pairfob.com/install.sh | sh -s -- --non-interactive
 | 参数 | 作用 |
 | --- | --- |
 | `--prefix DIR` | 安装目录。可写的 `/usr/local/bin` 时用那里，否则 `~/.local/bin` |
+| `--runtime auto\|herdr\|core` | 选择终端运行时（默认 `auto`，`herdr`，或用 `core` 指定 `herdr-core` / `hc`） |
 | `--no-service` | 只装二进制和登记，不装登录服务 |
-| `--no-enroll` | 跳过登记；不会自动跳过服务或 Herdr 检查 |
+| `--no-enroll` | 跳过登记；不会自动跳过服务或运行时检查 |
 | `--no-install-herdr` | 缺失时失败，不下载依赖 |
 | `--install-herdr` | 兼容参数：缺少 Herdr 时自动安装（默认行为） |
 | `--non-interactive` | 禁止交互询问；默认补齐 Herdr，除非明确禁止安装 |
-| `--skip-herdr-check` | 跳过 Herdr 检查，不声明会话就绪 |
+| `--skip-runtime-check` | 跳过运行时检查，不声明会话就绪（兼容别名 `--skip-herdr-check`） |
 
 也可以：
 
@@ -88,6 +89,14 @@ pairfob service restart
 
 日常不需要碰这些。`pairfob update` 会换成新二进制并重启已安装的用户服务。
 
+## 在外面用手机连接 Mac 桌面
+
+在 macOS 13 及以上版本，交互式安装会询问是否开启远程桌面。已安装或当时选了「稍后设置」，可以在 Mac 上运行 `pairfob desktop setup`。选择授权的显示器范围——**全部显示器**（允许远程切换显示器）、仅**主显示器**，或**指定某一台显示器**——再选择「仅允许查看」或「允许查看和控制」，然后按系统提示授予屏幕录制权限。控制键盘和鼠标还需要辅助功能权限。离开前可运行 `pairfob desktop status` 检查直连开关、系统权限、锁屏状态和所选显示器。手机能否直连还取决于当时的两端网络。
+
+之后，从已配对设备的 **桌面** 入口（或电脑详情页的 **远程桌面**）即可连接。此设置适用于当前和以后配对的设备，重连时无需在 Mac 上确认。Mac 需要保持唤醒、已解锁，并与手机建立 P2P 直连。要立即结束当前正在进行的共享，可以在 Mac 顶部菜单栏点击 **`Pairfob ●`** 停止，或按本机紧急停止快捷键 **`⌃⌥⌘⎋`**（`Control-Option-Command-Esc`）；结束当前共享后仍可再次连接。如要永久撤销并关闭后续无人值守访问，在 Mac 上运行 `pairfob desktop disable`。
+
+如果 Mac 长时间插电并希望离开后仍能连接，可在授权后可选运行 `pairfob desktop standby-on`，在外接电源时阻止系统因空闲而睡眠，同时保持自动锁屏生效。拔下电源或运行 `pairfob desktop standby-off` 即恢复正常。显示器仍可熄屏；若系统仍醒着且账户已解锁，发起远控时会尝试唤醒所选显示器。若 Mac 已进入系统睡眠、锁屏或重启后需要首次登录，请见 [Mac 唤醒与恢复指南](/zh/mac-recovery)。
+
 ## 更新
 
 ```sh
@@ -101,7 +110,7 @@ pairfob update
 ```sh
 pairfob service uninstall
 prefix="$(dirname "$(command -v pairfob)")"
-rm -f "$prefix/pairfob" "$prefix/pairfobd"
+rm -f "$prefix/pairfob" "$prefix/pairfobd" "$prefix/pairfob-chat"
 ```
 
 只卸服务不会删状态目录。若要连配对关系一起忘掉，再删 `~/.config/pairfob`（先确认你不再需要那些设备凭证）。

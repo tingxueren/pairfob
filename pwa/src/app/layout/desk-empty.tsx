@@ -75,6 +75,7 @@ provideCommandPalette({
   openOtherSession: openOtherComputerSession,
   runAction(action) {
     if (action === "create") actions.createConversation();
+    else if (action === "desktop") actions.openDesktop();
     else if (action === "board") actions.openBoard();
     else if (action === "computers") actions.openComputers();
     else actions.openSettings();

@@ -25,7 +25,7 @@ For unattended installation, use the following command; missing Herdr is still i
 curl -fsSL https://pairfob.com/install.sh | sh -s -- --non-interactive
 ```
 
-`--non-interactive` never prompts and still installs missing Herdr by default. Use `--no-install-herdr` to fail instead when Herdr is missing. `--skip-herdr-check` installs Pairfob without claiming session readiness. `--no-service` still checks Herdr; for offline preparation use `--no-service --no-enroll --skip-herdr-check`.
+`--non-interactive` never prompts and still installs missing Herdr by default. Use `--no-install-herdr` to fail instead when Herdr is missing. `--runtime auto|herdr|core` selects between Herdr and `herdr-core` (`hc`); `auto` (default) uses Herdr when present and otherwise `herdr-core`. `--skip-runtime-check` (alias `--skip-herdr-check`) installs Pairfob without verifying runtime readiness. `--no-service` still checks the selected runtime; for offline preparation use `--no-service --no-enroll --skip-runtime-check`.
 
 Later, run `pairfob setup` to check and start Herdr, or `pairfob setup --install-herdr` to install a missing dependency. `pairfob doctor` only diagnoses; it never installs or starts anything. Incompatible protocols, startup failures, and invalid `HERDR_BIN` or socket settings must be resolved before continuing. Existing Herdr sessions are never automatically upgraded or restarted. Pairfob starts only the default server; with `PAIRFOB_HERDR_AUTOSTART=0`, start the configured Herdr server yourself. See [Named Herdr sessions](/app#named-herdr-sessions) for the autostart limits.
 
@@ -42,12 +42,13 @@ Later, run `pairfob setup` to check and start Herdr, or `pairfob setup --install
 | Flag | Role |
 | --- | --- |
 | `--prefix DIR` | Install directory. A writable `/usr/local/bin` uses that; otherwise `~/.local/bin` |
+| `--runtime auto\|herdr\|core` | Runtime selection (`auto` default, `herdr`, or `core` for `herdr-core` / `hc`) |
 | `--no-service` | Binary and enroll only; no login service |
-| `--no-enroll` | Skip enrollment; service and Herdr checks still apply |
+| `--no-enroll` | Skip enrollment; service and runtime checks still apply |
 | `--no-install-herdr` | Fail instead of installing missing Herdr |
 | `--install-herdr` | Compatibility alias: install missing Herdr (the default) |
 | `--non-interactive` | Never prompt; install missing Herdr unless explicitly disabled |
-| `--skip-herdr-check` | Skip Herdr checks without claiming session readiness |
+| `--skip-runtime-check` | Skip runtime checks without claiming session readiness (`--skip-herdr-check` alias) |
 
 Also valid:
 
@@ -89,6 +90,14 @@ pairfob service restart
 
 Day to day you should not need those. `pairfob update` replaces the binary and restarts an installed user service.
 
+## Access your Mac desktop while away
+
+On macOS 13 or later, the interactive installer offers to set up remote desktop. On an existing installation, or if you chose **Set Up Later**, run `pairfob desktop setup` on the Mac. Choose which displays to authorize — **all displays** (allowing remote display switching), the **main display** only, or a **specific display** — and either **Allow View Only** or **Allow View & Control**. Grant Screen Recording when macOS asks. Keyboard and mouse control also require Accessibility. Before leaving, run `pairfob desktop status` to check the P2P setting, system permissions, lock state and display. A direct connection also depends on the networks in use when the phone connects.
+
+Open **Desktop** (or **Remote desktop** on the computer's details page) on your paired device. Your choice applies to current and future paired devices. They can reconnect without anyone confirming on the Mac while it is awake, unlocked and reachable over P2P. To stop an active stream from the Mac right away, click **`Pairfob ●`** in the menu bar or press the emergency stop shortcut **`⌃⌥⌘⎋`** (`Control-Option-Command-Esc`). Stopping a stream ends that session only; to permanently revoke future unattended access, run `pairfob desktop disable` on the Mac.
+
+If you leave your Mac plugged in, you can optionally run `pairfob desktop standby-on` after granting desktop access to prevent idle system sleep on external power while keeping automatic screen lock active. Unplugging the Mac or running `pairfob desktop standby-off` releases the request. The display can still sleep; when the system is awake and your account is unlocked, opening a remote session requests a wake for the selected sleeping display. For waking or unlocking a sleeping or locked Mac, or signing in after a restart, see the [Mac recovery guide](/mac-recovery).
+
 ## Update
 
 ```sh
@@ -102,7 +111,7 @@ Replaces the binary and restarts the user service. Do not rerun the installer as
 ```sh
 pairfob service uninstall
 prefix="$(dirname "$(command -v pairfob)")"
-rm -f "$prefix/pairfob" "$prefix/pairfobd"
+rm -f "$prefix/pairfob" "$prefix/pairfobd" "$prefix/pairfob-chat"
 ```
 
 Uninstalling the service does not delete the state directory. To drop pairings too, remove `~/.config/pairfob` after you are sure you do not need those device credentials.

@@ -20,6 +20,10 @@ if [[ -z "$VERSION" ]]; then
 fi
 pairfob_require_shipable_version "$VERSION" "release-desktop.sh VERSION"
 
+# Desktop clients verify release.json against a key embedded at build time.
+# Bake in the same Ed25519 public key publish-desktop.sh signs with.
+release_pubkey="$(pairfob_resolve_release_pubkey "release-desktop.sh")"
+
 targets="${PAIRFOB_DESKTOP_TARGETS:-}"
 if [[ -z "$targets" ]]; then
   targets="$(rustc -vV | awk '/^host: /{ print $2 }')"
@@ -69,7 +73,9 @@ for triple in $targets; do
   echo "build pairfob-desktop $name ($triple)"
   (
     cd "$ROOT/desktop"
-    PAIRFOB_DESKTOP_VERSION="$VERSION" cargo build \
+    PAIRFOB_DESKTOP_VERSION="$VERSION" \
+      PAIRFOB_RELEASE_PUBLIC_KEY_HEX="$release_pubkey" \
+      cargo build \
       --release \
       --target "$triple" \
       --bin pairfob-desktop
@@ -94,6 +100,7 @@ printf '%s\n' "$VERSION" >"$OUT/VERSION"
   fi
 )
 pairfob_require_desktop_dir "$OUT"
+pairfob_require_desktop_pubkey "$OUT" "$release_pubkey"
 
 host_triple="$(rustc -vV | awk '/^host: /{ print $2 }')"
 host_name="$(desktop_name "$host_triple" 2>/dev/null || true)"

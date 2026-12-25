@@ -24,13 +24,13 @@ const desktopFiles = [
   "pairfob-desktop-linux-arm64",
 ];
 
-function run(body: string, env: Record<string, string> = {}): { exit: number; stderr: string } {
+function run(body: string, env: Record<string, string> = {}): { exit: number; stdout: string; stderr: string } {
   const proc = Bun.spawnSync(["bash", "-c", `set -euo pipefail; . "$GUARD"; ${body}`], {
     env: { ...process.env, ...env, GUARD: guard },
     stderr: "pipe",
     stdout: "pipe",
   });
-  return { exit: proc.exitCode ?? 1, stderr: proc.stderr.toString() };
+  return { exit: proc.exitCode ?? 1, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
 }
 
 function desktopFixture(names: string[] = desktopFiles): string {
@@ -239,16 +239,117 @@ describe("release and pack call the guard", () => {
     expect(pack).not.toMatch(/PAIRFOB_PACK_DL:-\}" == "1" && -d/);
   });
 
-  test("desktop release and publisher require a valid desktop directory", () => {
+  test("desktop release and publisher require a valid desktop directory and shared pubkey checks", () => {
     const release = readFileSync(new URL("./release-desktop.sh", import.meta.url), "utf8");
     expect(release).toContain("pairfob_require_clean_tree");
     expect(release).toContain("pairfob_require_desktop_dir");
     expect(release).toContain("pairfob_require_shipable_version");
+    expect(release).toContain("pairfob_resolve_release_pubkey");
+    expect(release).toContain("pairfob_require_desktop_pubkey");
+    expect(release).toContain("PAIRFOB_RELEASE_PUBLIC_KEY_HEX=");
 
     const publish = readFileSync(new URL("./publish-desktop.sh", import.meta.url), "utf8");
     expect(publish).toContain("pairfob_require_desktop_dir");
+    expect(publish).toContain("pairfob_resolve_release_pubkey");
+    expect(publish).toContain("pairfob_require_desktop_pubkey");
     const unset = publish.indexOf("unset PAIRFOB_ALLOW_DIRTY");
     expect(unset).toBeGreaterThan(-1);
     expect(unset).toBeLessThan(publish.indexOf("pairfob_require_clean_tree"));
+  });
+
+  test("pairfob_resolve_release_pubkey enforces parity, rejects empty explicit vars, and verifies embedded keys", () => {
+    const home = mkdtempSync(join(tmpdir(), "pairfob-pubkey-home-"));
+    const desktopDir = mkdtempSync(join(tmpdir(), "pairfob-desktop-pubkey-"));
+    try {
+      const keyA = "AA".repeat(32);
+      const keyALower = keyA.toLowerCase();
+      const keyB = "bb".repeat(32);
+      const configDir = join(home, ".config", "pairfob");
+      mkdirSync(configDir, { recursive: true });
+      const defaultFile = join(configDir, "release-signing.pub");
+      writeFileSync(defaultFile, `${keyB}\n`);
+      const fileA = join(home, "key-a.pub");
+      writeFileSync(fileA, `${keyA}\n`);
+      const emptyFile = join(home, "empty.pub");
+      writeFileSync(emptyFile, "   \n");
+
+      // Truly unset variables fall back to the default key file.
+      const fromDefault = run(
+        'unset PAIRFOB_RELEASE_PUBKEY PAIRFOB_RELEASE_PUBLIC_KEY_HEX; pairfob_resolve_release_pubkey "test"',
+        { HOME: home },
+      );
+      expect(fromDefault.exit).toBe(0);
+      expect(fromDefault.stdout.trim()).toBe(keyB);
+
+      // Explicitly empty env vars fail closed (alone or alongside a valid sibling var).
+      const emptyBoth = run('pairfob_resolve_release_pubkey "test"', {
+        HOME: home,
+        PAIRFOB_RELEASE_PUBKEY: "",
+        PAIRFOB_RELEASE_PUBLIC_KEY_HEX: "",
+      });
+      expect(emptyBoth.exit).not.toBe(0);
+
+      const emptyPubWithValidHex = run('pairfob_resolve_release_pubkey "test"', {
+        HOME: home,
+        PAIRFOB_RELEASE_PUBKEY: "",
+        PAIRFOB_RELEASE_PUBLIC_KEY_HEX: keyA,
+      });
+      expect(emptyPubWithValidHex.exit).not.toBe(0);
+
+      const emptyHexWithValidPub = run('pairfob_resolve_release_pubkey "test"', {
+        HOME: home,
+        PAIRFOB_RELEASE_PUBKEY: keyB,
+        PAIRFOB_RELEASE_PUBLIC_KEY_HEX: "",
+      });
+      expect(emptyHexWithValidPub.exit).not.toBe(0);
+
+      // Accepts PAIRFOB_RELEASE_PUBLIC_KEY_HEX alone and lowercases it.
+      const fromHex = run(
+        'unset PAIRFOB_RELEASE_PUBKEY; pairfob_resolve_release_pubkey "test"',
+        { HOME: home, PAIRFOB_RELEASE_PUBLIC_KEY_HEX: keyA },
+      );
+      expect(fromHex.exit).toBe(0);
+      expect(fromHex.stdout.trim()).toBe(keyALower);
+
+      // Accepts matching PAIRFOB_RELEASE_PUBKEY file + PAIRFOB_RELEASE_PUBLIC_KEY_HEX.
+      const matching = run('pairfob_resolve_release_pubkey "test"', {
+        HOME: home,
+        PAIRFOB_RELEASE_PUBKEY: fileA,
+        PAIRFOB_RELEASE_PUBLIC_KEY_HEX: keyALower,
+      });
+      expect(matching.exit).toBe(0);
+      expect(matching.stdout.trim()).toBe(keyALower);
+
+      // Fails closed when both env vars are set and disagree.
+      const conflict = run('pairfob_resolve_release_pubkey "test"', {
+        HOME: home,
+        PAIRFOB_RELEASE_PUBKEY: keyB,
+        PAIRFOB_RELEASE_PUBLIC_KEY_HEX: keyA,
+      });
+      expect(conflict.exit).not.toBe(0);
+      expect(conflict.stderr).toContain("disagree");
+
+      // Explicit empty file fails closed instead of silently falling back to default file.
+      const emptyExplicit = run(
+        'unset PAIRFOB_RELEASE_PUBLIC_KEY_HEX; pairfob_resolve_release_pubkey "test"',
+        { HOME: home, PAIRFOB_RELEASE_PUBKEY: emptyFile },
+      );
+      expect(emptyExplicit.exit).not.toBe(0);
+      expect(emptyExplicit.stderr).toContain("PAIRFOB_RELEASE_PUBKEY");
+
+      // pairfob_require_desktop_pubkey passes when all platform binaries embed the signing key.
+      writeFileSync(join(desktopDir, "pairfob-desktop-linux-amd64"), `elf\x00${keyALower}\x00`);
+      writeFileSync(join(desktopDir, "pairfob-desktop-darwin-arm64"), `macho\x00${keyALower}\x00`);
+      expect(run(`pairfob_require_desktop_pubkey "${desktopDir}" "${keyA}"`).exit).toBe(0);
+
+      // Fails closed when one platform binary embeds a different key.
+      writeFileSync(join(desktopDir, "pairfob-desktop-darwin-arm64"), `macho\x00${keyB}\x00`);
+      const mismatch = run(`pairfob_require_desktop_pubkey "${desktopDir}" "${keyA}"`);
+      expect(mismatch.exit).not.toBe(0);
+      expect(mismatch.stderr).toContain("pairfob-desktop-darwin-arm64");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(desktopDir, { recursive: true, force: true });
+    }
   });
 });

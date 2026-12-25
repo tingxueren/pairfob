@@ -238,6 +238,15 @@ func (c *Core) coreAppCreate(ctx context.Context, conn coreTransport, h coreHell
 	if err != nil {
 		return notApplied(op, err)
 	}
+	if cmd.AgentKind != "" {
+		opName := "create_tab"
+		if split != nil {
+			opName = "split_pane"
+		}
+		if err := c.validateCoreAgentKind(ctx, conn, h, opName, cmd.AgentKind); err != nil {
+			return coreFailure(op, err)
+		}
+	}
 	if m != "" {
 		params["on"] = m
 	}
