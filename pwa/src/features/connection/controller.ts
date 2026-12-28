@@ -1,6 +1,7 @@
 import { bindCatalogSessionRestoration } from "../computers/cancel-add";
 import { markAppPerformance } from "../../lib/performance-marks";
 import { noteRecoveryStep } from "./recovery-progress";
+import { requireFreshTarget } from "../session/recovery/owner";
 import { bindInactiveNetworkPreference } from "../settings/network-preference";
 import { backgroundSyncEnabled, localNotificationsEnabled } from "../settings/local-push";
 import { acceptDaemonVersion, markDaemonConfigIncompatible } from "../settings/daemon-update";
@@ -317,6 +318,7 @@ function onSessionEvent(daemonId: string, session: LiveSession, event: SessionEv
 }
 
 const runtimePorts = {
+  documentVisible: () => document.visibilityState === "visible",
   acceptDaemonVersion,
   markDaemonConfigIncompatible,
   saveCredential,
@@ -357,10 +359,11 @@ export function recoverVisibleSession(): Promise<void> {
   let finish!: () => void;
   lane.promise = new Promise<void>((resolve) => { finish = resolve; });
   recoveryLane = lane;
+  requireFreshTarget(session);
   void (async () => {
     try {
       await refreshRuntimeState();
-      if (lane.trailing && recoveryOwnerIsCurrent(lane) && document.visibilityState === "visible") {
+      while (lane.trailing && recoveryOwnerIsCurrent(lane) && document.visibilityState === "visible") {
         lane.trailing = false;
         await refreshRuntimeState();
       }
@@ -401,7 +404,7 @@ export type PaneAgentHint = { paneId: string; historyAvailable?: boolean; hasAge
  * agent was started there.
  */
 export async function openPane(paneId: string, source?: HTMLElement | null,
-  options?: { inPlace?: boolean; agent?: PaneAgentHint }): Promise<void> {
+  options?: { inPlace?: boolean; agent?: PaneAgentHint; targetCurrent?: () => boolean }): Promise<void> {
   await openPaneWithOwner(paneId, source, options);
 }
 
@@ -409,7 +412,7 @@ export async function openPane(paneId: string, source?: HTMLElement | null,
 export async function openPaneWithOwner(
   paneId: string,
   source?: HTMLElement | null,
-  options?: { inPlace?: boolean; agent?: PaneAgentHint },
+  options?: { inPlace?: boolean; agent?: PaneAgentHint; targetCurrent?: () => boolean },
 ): Promise<PaneNavigation | null> {
   return openOwnedPane(paneId, {
     currentLive: liveSession,
@@ -427,6 +430,7 @@ export async function openPaneWithOwner(
     nextTransition: (kind, id) => nextTransition(kind as TransitionKind, kind === "session" ? null : id),
     transitionFor: (from) => transitionToPane(from as TransitionScreen),
     inPlace: options?.inPlace === true,
+    targetCurrent: options?.targetCurrent,
     currentScreen,
     isFullTerminal,
     findAgent: (id) => dashboardStore.get().agents.find((item) => item.paneId === id)

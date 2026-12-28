@@ -2,7 +2,7 @@ import { ArrowDown } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { lineFillBackground, paintLines, plainCellClass, spanCss, spanInk, type StyledLine } from "../../../lib/ansi";
 import { t } from "../../../lib/i18n";
-import { paneFollow, paneLoaded, paneUnread, sessionStore, setPaneFollow, termSelect } from "../session-store";
+import { openPaneId, paneFollow, paneLoaded, paneUnread, sessionStore, setPaneFollow, termSelect } from "../session-store";
 import { usePaneId } from "../hooks";
 import { termWrap } from "../../settings/preferences-store";
 import { haptic } from "../../../lib/dom";
@@ -15,6 +15,7 @@ import {
   bindTap,
   cancelTermJump,
   displayedTermModel,
+  followingOutput,
   guidedCapturePan,
   jumpToBottom,
   pageScrollLines,
@@ -27,7 +28,8 @@ import {
   type RowPress,
 } from "./term";
 import { paneModel } from "./pane-model";
-import { unreadBars, unreadCount } from "./unread";
+import { historyClipped, markCaughtUp, unreadBars, unreadCount } from "./unread";
+import { paneOwnerKey } from "../pane-owner";
 import { bindHostScroll } from "../full-terminal/full-terminal-scroll";
 import { deskPointer, useDeskPointer } from "../desk-pointer";
 import { SessionScrollRail } from "./session-scroll";
@@ -84,7 +86,7 @@ function JumpChip({ jumpRef }: { jumpRef: { current: HTMLButtonElement | null } 
   const leaving = termJumpLeaving();
   const hidden = leaving ? false : paneFollow() || !paneUnread();
   const count = unreadCount();
-  const label = count > 0 ? t("term.jumpLines", { n: count }) : t("term.newOutput");
+  const label = historyClipped() ? t("term.clipped") : count > 0 ? t("term.jumpLines", { n: count }) : t("term.newOutput");
   const bars = unreadBars();
   return (
     <button
@@ -163,6 +165,7 @@ export function SessionTerminal({ onRow }: { onRow?: (index: number, at?: RowPre
       // A mouse drag beside the list selects text; it must not also page the agent.
       {
         grabTouch: false,
+        scrollOwner: () => paneOwnerKey(openPaneId()),
         tapAsClick: false,
         capturePan: guidedCapturePan,
         pansWith: (type) => type !== "mouse" || !deskPointer(),
@@ -171,8 +174,9 @@ export function SessionTerminal({ onRow }: { onRow?: (index: number, at?: RowPre
       },
     );
     const onScroll = () => {
-      const following = atBottom(term);
+      const following = followingOutput(term);
       if (following !== paneFollow()) {
+        if (following) markCaughtUp(openPaneId(), paneModel().texts);
         setPaneFollow(following);
         syncJump();
       }
@@ -187,6 +191,8 @@ export function SessionTerminal({ onRow }: { onRow?: (index: number, at?: RowPre
       if (paneFollow() && !atBottom(term)) term.scrollTop = term.scrollHeight;
     }) : null;
     resized?.observe(term);
+    const inner = term.querySelector(".term-inner");
+    if (inner) resized?.observe(inner);
     return () => {
       stopTap();
       stopPinch();

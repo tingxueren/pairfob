@@ -5,6 +5,8 @@ import { ProtocolError } from "../../lib/protocol/client";
 import { capabilitiesStore, capabilityEnabled, clearCapabilities, setOperationBusy } from "../operations/capabilities-store";
 import { applyRuntimeIdentity, resetRuntime, runtimeStore } from "./runtime-store";
 import { resetGenerationsForTests } from "./generations";
+import { attachLiveSession } from "../computers/catalog-store";
+import { noteFreshCatalog, requireFreshTarget, targetPending } from "../session/recovery/owner";
 import { beginIdentityRead, cancelIdentityRetry, endIdentityRead, IDENTITY_READ_GRACE_MS, refreshHerdConfig, type RuntimeObservationPorts } from "./runtime";
 
 function legalConfig(): Record<string, unknown> {
@@ -72,6 +74,61 @@ afterEach(() => {
 });
 
 describe("runtime observation ownership", () => {
+  test("offline runtime backs off, skips background work, and resets only when live", async () => {
+    let reads = 0;
+    let visible = true;
+    let runtime = "offline";
+    let tails = 0;
+    const live = { isConnected: () => true, getConfig: async () => {
+      reads++;
+      return { ...legalConfig(), runtime };
+    } } as unknown as LiveSession;
+    const ports = portsFor(() => live);
+    ports.documentVisible = () => visible;
+    ports.refreshFromSession = async () => { tails++; };
+    const timers = captureTimeouts();
+    try {
+      await refreshHerdConfig(ports);
+      for (const delay of [1000, 3000, 8000]) {
+        const retry = timers.take(delay);
+        expect(retry).not.toBeNull();
+        retry!();
+        for (let turn = 0; turn < 12; turn++) await Promise.resolve();
+      }
+      visible = false;
+      timers.take(8000)!();
+      expect([reads, tails]).toEqual([4, 0]);
+      visible = true;
+      runtime = "herdr";
+      expect(await refreshHerdConfig(ports)).toBeTrue();
+      runtime = "offline";
+      await refreshHerdConfig(ports);
+      expect(timers.take(1000)).not.toBeNull();
+    } finally { timers.restore(); }
+  });
+  test("a pre-check shared config and an offline config cannot unlock recovery", async () => {
+    let finish!: (config: unknown) => void;
+    let reads = 0;
+    const live = { isConnected: () => true, getConfig: async () => {
+      if (++reads === 1) return new Promise(resolve => { finish = resolve; });
+      return { ...legalConfig(), runtime: reads === 2 ? "offline" : "herdr" };
+    } } as unknown as LiveSession;
+    attachLiveSession(live);
+    const ports = portsFor(() => live);
+    try {
+      const old = refreshHerdConfig(ports);
+      requireFreshTarget(live);
+      const fresh = refreshHerdConfig(ports);
+      finish(legalConfig());
+      await Promise.all([old, fresh]);
+      expect(reads).toBe(2);
+      noteFreshCatalog(live);
+      expect(targetPending(live)).toBeTrue();
+      await refreshHerdConfig(ports);
+      noteFreshCatalog(live);
+      expect(targetPending(live)).toBeFalse();
+    } finally { attachLiveSession(null); }
+  });
   test("a subscriber retiring the live session during publication cannot restore grants", async () => {
     let live: LiveSession | null = { isConnected: () => true, getConfig: async () => legalConfig() } as unknown as LiveSession;
     let refreshRan = false;

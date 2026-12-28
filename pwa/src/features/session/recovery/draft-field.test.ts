@@ -8,7 +8,7 @@ import { setNetworkOnline, setPhase } from "../../connection/connection-store";
 import { applyRuntimeIdentity } from "../../connection/runtime-store";
 import { applySnapshot, resetDashboard } from "../../dashboard/catalog-store";
 import { composeDraft, finishComposeComposition, resetComposeField, setComposeDraft, setComposeIME, setComposeLive } from "../compose-store";
-import { bumpViewIncarnation, capturePromptRequest, releasePromptLock, settlePromptFailure } from "../drafts/compose-drafts";
+import { applyComposeDraft, bumpViewIncarnation, captureComposeDraft, capturePromptRequest, releasePromptLock, resetComposeDrafts, settlePromptFailure } from "../drafts/compose-drafts";
 import { ProtocolError } from "../../../lib/protocol/errors";
 import { selectPane, setAgentChat, setFullTerminal } from "../session-store";
 import { noteFreshCatalog, retireCatalogProof } from "./owner";
@@ -85,6 +85,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   stop?.();
+  resetComposeDrafts();
   stop = undefined;
   input.remove();
   retireCatalogProof();
@@ -92,6 +93,24 @@ afterEach(() => {
   resetDashboard();
   setCredential(null);
   attachLiveSession(null);
+});
+
+test("switching views during IME keeps committed text with its new editor", () => {
+  start("agent");
+  snapshot("old");
+  type("old draft");
+  captureComposeDraft();
+  snapshot("new");
+  type("new draft");
+  setComposeIME(true);
+  captureComposeDraft();
+  setComposeIME(false);
+  setComposeDraft("");
+  applyComposeDraft();
+  expect(composeDraft()).toBe("new draft");
+  snapshot("old");
+  applyComposeDraft();
+  expect(composeDraft()).toBe("");
 });
 
 test("nothing saved while disabled, in live input or inside a composition", async () => {
@@ -171,6 +190,21 @@ test("a preview is local; only explicit insertion fills the field, without an in
   expectDifferentNode(document.activeElement, input);
   expect(edits).toEqual([]);
 });
+
+for (const mode of ["guided", "agent", "full"] as const) {
+  test(`a replacement cannot inherit a ${mode} draft even without persistent recovery`, () => {
+    generation = "";
+    start(mode);
+    type("private draft");
+    snapshot("two");
+    expect(input.value).toBe("");
+    applyComposeDraft();
+    expect(composeDraft()).toBe("");
+    snapshot("one");
+    applyComposeDraft();
+    expect(composeDraft()).toBe("private draft");
+  });
+}
 
 test("discard removes just the reviewed record and leaves the field empty", async () => {
   start("full");

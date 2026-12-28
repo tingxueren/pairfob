@@ -7,6 +7,8 @@ import { BootScreen, BootShell, UnreachableDesk, UnreachableShell } from "../pag
 import { ComputersScreen } from "../pages/computers/computers-page";
 import { ConnectScreen } from "../pages/connect/connect-page";
 import { HomePage } from "../pages/home";
+import { AttentionNavigation } from "../pages/home/all-computers";
+import { InboxActions } from "../features/session/guided/session-chrome";
 import { QuotaScreen } from "../pages/quota/quota-page";
 import { SettingsScreen } from "../pages/settings/settings-page";
 import { WorkspaceScreen } from "../pages/workspace/screen";
@@ -32,6 +34,10 @@ function scrollOf(frame: FrameSnapshot): SessionScroll {
 
 /** The page for a composition. Pure: it only reads the prepared frame. */
 export function pageFor(layout: ShellLayout, frame: FrameSnapshot): ReactNode {
+  return <InboxActions.Provider value={<AttentionNavigation />}>{connectedPage(layout, frame)}</InboxActions.Provider>;
+}
+
+function connectedPage(layout: ShellLayout, frame: FrameSnapshot): ReactNode {
   switch (layout.mode) {
     case "boot":
       // Off the phone, a boot inside the desk shell is the "cannot reach" page's own retry.

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { LiveSession } from "../../lib/protocol/client";
 import { dashboardStore } from "../dashboard/catalog-store";
+import { agentObservationKey } from "../../lib/agent-inspect";
 
 /**
  * The files the agent wrote in its current turn, for the pane whose files are
@@ -19,8 +20,8 @@ import { dashboardStore } from "../dashboard/catalog-store";
  * its last file has been written.
  */
 
-type Writes = { session: object; paneId: string; root: string; paths: readonly string[] };
-type Target = { session: LiveSession; paneId: string; root: string; cwd: string | undefined };
+type Writes = { session: object; paneId: string; owner: string; root: string; paths: readonly string[] };
+type Target = { session: LiveSession; paneId: string; owner: string; root: string; cwd: string | undefined };
 
 const NONE: readonly string[] = Object.freeze([]);
 const listeners = new Set<() => void>();
@@ -35,12 +36,17 @@ function agentOf(paneId: string) {
   return dashboardStore.get().agents.find((agent) => agent.paneId === paneId);
 }
 
+function ownerOf(paneId: string): string {
+  const agent = agentOf(paneId);
+  return agent ? agentObservationKey(agent) : "";
+}
+
 /** The session list already knows what every agent is doing: a change of the shown pane's reads its turn again. */
 function followAgent(): void {
   // Nothing on screen lists the turn's files: the next look reads them.
   if (!target || !listeners.size) return;
   const agent = agentOf(target.paneId);
-  if (agent?.status === agentStatus) return;
+  if (agent?.status === agentStatus && target.owner === ownerOf(target.paneId)) return;
   void loadTurnWrites(target.session, target.paneId, target.root, agent?.cwd ?? target.cwd);
 }
 
@@ -90,13 +96,14 @@ export function workspacePathOf(written: string, root: string, cwd: string | und
 export async function loadTurnWrites(session: LiveSession, paneId: string, root: string, cwd: string | undefined): Promise<void> {
   const read = session.agentTurnWrites;
   const mine = ++request;
-  target = { session, paneId, root, cwd };
+  const owner = ownerOf(paneId);
+  target = { session, paneId, root, cwd, owner };
   agentStatus = agentOf(paneId)?.status;
   if (!watching) {
     watching = true;
     dashboardStore.subscribe(followAgent);
   }
-  if (shown && (shown.session !== session || shown.paneId !== paneId || shown.root !== root)) {
+  if (shown && (shown.session !== session || shown.paneId !== paneId || shown.root !== root || shown.owner !== owner)) {
     shown = null;
     publish();
   }
@@ -107,11 +114,11 @@ export async function loadTurnWrites(session: LiveSession, paneId: string, root:
   } catch {
     written = null;
   }
-  if (mine !== request) return;
+  if (mine !== request || owner !== ownerOf(paneId)) return;
   const paths = [...new Set((written ?? []).flatMap((path) => workspacePathOf(path, root, cwd) ?? []))];
   const same = shown && shown.paths.length === paths.length && shown.paths.every((path, index) => path === paths[index]);
   if (same && shown?.session === session) return;
-  shown = { session, paneId, root, paths: Object.freeze(paths) };
+  shown = { session, paneId, root, owner, paths: Object.freeze(paths) };
   publish();
 }
 
@@ -122,7 +129,7 @@ export function rereadTurnWrites(): void {
 
 /** The current turn's files for this pane and root; empty for any other. */
 export function turnWrites(paneId: string, root: string | undefined): readonly string[] {
-  return shown && shown.paneId === paneId && shown.root === root ? shown.paths : NONE;
+  return shown && shown.paneId === paneId && shown.root === root && shown.owner === ownerOf(paneId) ? shown.paths : NONE;
 }
 
 export function useTurnWrites(paneId: string, root: string | undefined): readonly string[] {

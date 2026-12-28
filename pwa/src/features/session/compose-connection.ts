@@ -1,6 +1,7 @@
 import { computersStore, liveSession } from "../computers/catalog-store";
 import { connectionStore, networkOnline } from "../connection/connection-store";
 import { connectionPhaseOf } from "../../lib/connection-phase";
+import { subscribeCatalogProof, targetPending } from "./recovery/owner";
 
 export type ComposeBlock = "offline" | "verifying" | "connecting";
 
@@ -10,7 +11,7 @@ export function composeBlock(): ComposeBlock | null {
   const session = liveSession();
   if (!session) return "offline";
   const phase = connectionPhaseOf(session);
-  if (phase === "connected" && session.isConnected()) return null;
+  if (phase === "connected" && session.isConnected()) return targetPending(session) ? "verifying" : null;
   return phase === "disconnected" ? "offline" : phase === "connecting" ? "connecting" : "verifying";
 }
 
@@ -38,5 +39,6 @@ export function subscribeComposeConnection(changed: () => void): () => void {
     changed();
   });
   const stop = connectionStore.subscribe(publish);
-  return () => { stop(); detach(); release?.(); };
+  const proof = subscribeCatalogProof(publish);
+  return () => { proof(); stop(); detach(); release?.(); };
 }

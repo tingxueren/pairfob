@@ -21,11 +21,11 @@ import { messageOf } from "../../../lib/notices";
 import { liveSession } from "../../computers/catalog-store";
 import { currentScreen } from "../../../app/navigation-store";
 import { livePaneHash, openPaneId, paneFollow } from "../session-store";
-import { currentViewIncarnation } from "../drafts/compose-drafts";
+import { currentViewIncarnation, reserveGuidedDraft } from "../drafts/compose-drafts";
+import { keepPromptForReview } from "../drafts/state-drafts";
 import { guardedSubmit } from "./guarded-submit";
 import { t } from "../../../lib/i18n";
 import { fitOperationPrompt } from "../../../lib/operations";
-import { type LiveSession } from "../../../lib/protocol/client";
 import { ProtocolError } from "../../../lib/protocol/errors";
 import { reconcileAmbiguousMutation, reportMutationError } from "../../connection/mutations";
 import { requestPaneRefresh } from "../../connection/refresh-request";
@@ -101,8 +101,7 @@ export function preserveCompose(): boolean {
 const LIVE_PREVIEW_CHARS = 80;
 
 let liveInputPump: LiveInputPump | null = null;
-let liveInputSession: LiveSession | null = null;
-let liveInputPane = "";
+let pumpOwner: ReturnType<typeof liveComposeOwner> | null = null;
 let submitBusy = false;
 
 /**
@@ -118,16 +117,17 @@ registerLivePath("text", {
 let droppedLiveText = "";
 
 function reapStaleLiveInputPump(): void {
-  if (liveInputPump && (liveInputSession !== liveSession() || liveInputPane !== openPaneId())) {
+  if (liveInputPump && pumpOwner && liveOwnerMoved(pumpOwner)) {
+    const queued = liveInputPump.snapshot().queuedText;
+    if (queued) parkLiveComposeText(queued, pumpOwner);
     liveInputPump.stop();
     liveInputPump = null;
-    liveInputSession = null;
-    liveInputPane = "";
+    pumpOwner = null;
   }
 }
 
 function liveInputVisible(): string {
-  if (liveInputSession !== liveSession() || liveInputPane !== openPaneId()) return "";
+  if (!pumpOwner || liveOwnerMoved(pumpOwner)) return "";
   return liveInputPump?.snapshot().visibleText ?? "";
 }
 
@@ -192,8 +192,7 @@ function stopLiveInputPump(): void {
   droppedLiveText = "";
   liveInputPump?.stop();
   liveInputPump = null;
-  liveInputSession = null;
-  liveInputPane = "";
+  pumpOwner = null;
   syncLiveInputFeedback();
   notifyComposeView();
 }
@@ -213,19 +212,20 @@ function ensureLiveInputPump(): LiveInputPump | null {
   const session = liveSession();
   const paneId = openPaneId();
   if (!session || !paneId || composeBlock()) return null;
-  if (liveInputPump && liveInputSession === session && liveInputPane === paneId) return liveInputPump;
+  const owner = liveComposeOwner();
+  reapStaleLiveInputPump();
+  if (liveInputPump) return liveInputPump;
   // A pump left from another pane goes, and what waited for it with it. With
   // none there is nothing to stop: a page key pressed before the first
   // character here keeps its place in the order.
-  if (liveInputPump) stopLiveInputPump();
 
   let pump!: LiveInputPump;
   pump = new LiveInputPump({
     schedule: (run) => window.requestAnimationFrame(() => run()),
     cancel: (handle) => window.cancelAnimationFrame(handle as number),
     send: (text) => {
-      if (liveSession() !== session || openPaneId() !== paneId || !composeLive()) {
-        return Promise.reject(new ProtocolError("conflict", t("err.liveTarget")));
+      if (liveOwnerMoved(owner) || composeBlock() || !composeLive()) {
+        throw new ProtocolError("conflict", t("err.liveTarget"));
       }
       const request = session.sendText(paneId, text);
       void request.then(() => {
@@ -246,12 +246,15 @@ function ensureLiveInputPump(): LiveInputPump | null {
       droppedLiveText = "";
       if (liveInputPump === pump) {
         liveInputPump = null;
-        liveInputSession = null;
-        liveInputPane = "";
+        pumpOwner = null;
       }
       const restore = (error instanceof ProtocolError && error.code === "unknown_outcome"
         ? input.queuedText
         : input.failedText + input.queuedText) + waiting;
+      if (liveOwnerMoved(owner)) {
+        if (restore) parkLiveComposeText(restore, owner);
+        return;
+      }
       setPaneComposeLive(paneId, false);
       if (openPaneId() === paneId) writeComposeLive(false);
       restoreLiveInput(restore, paneId);
@@ -260,8 +263,7 @@ function ensureLiveInputPump(): LiveInputPump | null {
     },
   });
   liveInputPump = pump;
-  liveInputSession = session;
-  liveInputPane = paneId;
+  pumpOwner = owner;
   return pump;
 }
 
@@ -277,10 +279,12 @@ function typeLive(text: string): boolean {
     return true;
   }
   if (!text || !ensureLiveInputPump()) return false;
+  const owner = liveComposeOwner();
   const paneId = openPaneId();
   let now = true;
   let accepted = true;
   liveOrder.submit("text", () => {
+    if (liveOwnerMoved(owner)) { parkLiveComposeText(text, owner); return; }
     accepted = writeLive(text);
     // Typed behind a key that was still waiting: the caller has gone on, so text that is refused goes back to the draft here.
     if (!accepted && !now) restoreLiveInput(text, paneId);
@@ -525,17 +529,21 @@ async function submitMessage(paths: readonly string[], allowBareEnter: boolean, 
   syncSendButton();
   const noticeScope = captureNoticeScope();
   const incarnation = currentViewIncarnation();
-  const ownsSubmit = () => liveSession() === session && currentViewIncarnation() === incarnation
+  const owner = liveComposeOwner();
+  const ownsSubmit = () => !liveOwnerMoved(owner) && liveSession() === session && currentViewIncarnation() === incarnation
     && currentScreen() === "pane" && openPaneId() === paneId && noticeScopeIsCurrent(noticeScope);
   const isActive = () => canContinue() && ownsSubmit();
   try {
     await flushKeys();
     if (!isActive()) return;
-    const outcome = await guardedSubmit(session, paneId, text, isActive, () => {
-      // An accepted or ambiguous write consumes the submitted draft even if
-      // verification interrupted the second step. Preserve newer edits.
-      if (!ownsSubmit()) return;
-      if (composeDraft() === draft) clearComposeDraft();
+    const reserve = () => composeDraft() === draft ? reserveGuidedDraft(draft, clearComposeDraft, () => {
+      const field = composeField();
+      if (!field || composeIME() || composeDraft() !== draft) return;
+      field.value = draft;
+      sizeCompose(field);
+      syncSendButton();
+    }) : () => {};
+    const outcome = await guardedSubmit(session, paneId, text, isActive, reserve, () => {
       if (paths.length && ownsSubmit()) markSentAttachments();
     });
     if (!ownsSubmit()) return;
@@ -557,6 +565,9 @@ async function submitMessage(paths: readonly string[], allowBareEnter: boolean, 
     clearNoticeForScope(noticeScope);
     await requestPaneRefresh();
   } catch (error) {
+    if (owner.identity && error instanceof ProtocolError && error.code === "unknown_outcome") {
+      keepPromptForReview("guided:" + owner.identity, text);
+    }
     await reconcileAmbiguousMutation(session, error, undefined, ownsSubmit);
     if (ownsSubmit()) {
       showError(messageOf(error), noticeScope);
@@ -595,7 +606,7 @@ function isPaste(event: KeyboardEvent): boolean {
  * (`app/column-keys`), and Command chords stay the browser's.
  */
 export function handlePaneKey(event: KeyboardEvent, fromField: boolean): void {
-  if (event.isComposing || composeIME()) return;
+  if (event.isComposing || event.keyCode === 229 || composeIME()) return;
   const live = composeLive();
   const keyboard = live && hardwareKeyboard();
   // A paste pressed on the page lands where live input is typed, as it does in the complete terminal.

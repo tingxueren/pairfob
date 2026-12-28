@@ -7,6 +7,16 @@ function terminalId(paneId: string): string {
   return `term_${paneId.padEnd(32, "0")}`;
 }
 
+test("a delayed scroll bridge cannot write after the owner changes", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const controller = new GuidedScrollController();
+  let current = true;
+  const scroll = controller.scroll({ ...target(calls), current: () => current }, "up", 1);
+  current = false;
+  expect(await scroll).toBeFalse();
+  expect(calls.map(call => call.op)).toEqual(["open", "close"]);
+});
+
 function target(calls: Array<Record<string, unknown>>, paneId = "p1"): GuidedScrollTarget {
   return {
     paneId,

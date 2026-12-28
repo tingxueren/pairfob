@@ -30,10 +30,10 @@ export function executeTerminalCommand(session: LiveSession, terminalId: string,
 export function createTerminalCommandPump(
   session: LiveSession,
   terminalId: string,
-  current: () => boolean,
+  current: (command: TerminalCommand) => boolean,
   options: Omit<TerminalCommandPumpOptions, "execute">,
 ): TerminalCommandPump {
-  return new TerminalCommandPump({ ...options, execute: (command, sequence) => current()
+  return new TerminalCommandPump({ ...options, execute: (command, sequence) => current(command)
     ? executeTerminalCommand(session, terminalId, command, sequence)
     : Promise.reject(new ProtocolError("conflict")) });
 }

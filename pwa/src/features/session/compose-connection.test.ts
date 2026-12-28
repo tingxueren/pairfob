@@ -1,12 +1,31 @@
 import { afterEach, expect, test } from "bun:test";
 import { withConnectedCompose } from "../../../test-support/compose-connection";
 import type { LiveSession } from "../../lib/protocol/session-types";
-import { attachLiveSession } from "../computers/catalog-store";
+import { attachLiveSession, liveSession } from "../computers/catalog-store";
+import { acceptTargetConfig, catalogReadCurrent, noteFreshCatalog, requireFreshTarget } from "./recovery/owner";
 import { networkOnline, setNetworkOnline } from "../connection/connection-store";
 import { composeBlock, subscribeComposeConnection } from "./compose-connection";
 
 const network = networkOnline();
 const transition = withConnectedCompose();
+test("a new socket cannot unlock cached compose before its config and subsequent snapshot", () => {
+  const session = liveSession()!;
+  setNetworkOnline(true);
+  const stale = catalogReadCurrent(session);
+  requireFreshTarget(session);
+  const oldConfig = acceptTargetConfig(session);
+  requireFreshTarget(session);
+  oldConfig();
+  noteFreshCatalog(session);
+  expect(composeBlock()).toBe("verifying");
+  const early = catalogReadCurrent(session);
+  acceptTargetConfig(session)();
+  expect(stale()).toBeFalse();
+  expect(early()).toBeFalse();
+  expect(composeBlock()).toBe("verifying");
+  noteFreshCatalog(session);
+  expect(composeBlock()).toBeNull();
+});
 afterEach(() => { setNetworkOnline(network); });
 
 test("a missing or unverified owner and an offline page cannot submit", () => {

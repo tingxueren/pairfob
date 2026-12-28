@@ -1,5 +1,6 @@
 import { liveSession } from "../../computers/catalog-store";
 import { composeBlock } from "../compose-connection";
+import { liveComposeOwner, liveOwnerMoved, type LiveComposeOwner } from "./live-owner";
 import { composeIME } from "../compose-store";
 import { currentScreen } from "../../../app/navigation-store";
 import { isFullTerminal, livePaneHash, livePaneText, openPaneId } from "../session-store";
@@ -38,6 +39,7 @@ const BATCH_MS = 55;
 
 let pending: string[] = [];
 let pendingPane = "";
+let pendingOwner: LiveComposeOwner | null = null;
 let batchTimer: number | null = null;
 let pendingSession: ReturnType<typeof liveSession> = null;
 let queueGeneration = 0;
@@ -104,10 +106,9 @@ registerLivePath("keys", {
 
 /** Run `send` for the pane the key was pressed for, in its turn; a pane that changed meanwhile gets nothing. */
 function inTurn(send: () => void): void {
-  const session = liveSession();
-  const paneId = openPaneId();
+  const owner = liveComposeOwner();
   liveOrder.submit("keys", () => {
-    if (liveSession() === session && openPaneId() === paneId) send();
+    if (!liveOwnerMoved(owner) && !composeBlock()) send();
   });
 }
 
@@ -127,9 +128,10 @@ export function queueKey(key: string, source?: HTMLElement | null): void {
 
 function writeKeys(mapped: string[], source?: HTMLElement | null): void {
   if (composeBlock()) return;
-  if (pendingPane && (pendingPane !== openPaneId() || pendingSession !== liveSession())) dropQueuedKeys();
+  if (pendingOwner && liveOwnerMoved(pendingOwner)) dropQueuedKeys();
   const wasEmpty = pending.length === 0;
   pendingPane = openPaneId();
+  pendingOwner = liveComposeOwner();
   pendingSession = liveSession();
   pending.push(...mapped);
   haptic(4, source);
@@ -156,7 +158,7 @@ export function flushKeys(): Promise<void> {
     clearTimeout(batchTimer);
     batchTimer = null;
   }
-  if (pendingPane && (pendingSession !== liveSession() || pendingPane !== openPaneId())) {
+  if (pendingOwner && liveOwnerMoved(pendingOwner)) {
     dropQueuedKeys();
   }
   if (flushing) return flushing;
@@ -180,7 +182,7 @@ export function flushKeys(): Promise<void> {
   async function drain(session: NonNullable<ReturnType<typeof liveSession>>): Promise<void> {
     try {
       while (ownsQueue() && pending.length) {
-        if (composeBlock()) { dropQueuedKeys(); return; }
+        if (composeBlock() || !pendingOwner || liveOwnerMoved(pendingOwner)) { dropQueuedKeys(); return; }
         const raw = requiresTerminalText(pending[0]);
         let count = 1;
         while (count < Math.min(pending.length, MAX_BATCH) && requiresTerminalText(pending[count]) === raw) count++;
@@ -216,6 +218,7 @@ export function dropQueuedKeys(): void {
   queueGeneration += 1;
   flushing = null;
   pendingSession = null;
+  pendingOwner = null;
   pending = [];
   pendingPane = "";
   resolveWritten();
@@ -238,8 +241,9 @@ function writeRepeats(mapped: string[], count: number, source?: HTMLElement | nu
   const n = Math.min(Math.max(count, 1), MAX_BATCH);
   for (let i = 0; i < n; i++) {
     if (!liveSession() || !openPaneId()) return;
-    if (pendingPane && (pendingPane !== openPaneId() || pendingSession !== liveSession())) dropQueuedKeys();
+    if (pendingOwner && liveOwnerMoved(pendingOwner)) dropQueuedKeys();
     pendingPane = openPaneId();
+    pendingOwner = liveComposeOwner();
     pendingSession = liveSession();
     pending.push(...mapped);
     if (i === 0) {
@@ -282,8 +286,9 @@ function pageTurn(write: () => PageWrite | null): Promise<PageWrite | null | und
  */
 export async function sendPage(direction: "up" | "down"): Promise<void> {
   const session = liveSession();
-  if (!session || !openPaneId()) return;
+  if (!session || !openPaneId() || composeBlock()) return;
   const paneId = openPaneId();
+  const owner = liveComposeOwner();
   const clickedAt = nowMs();
   const finishPending = beginPagePending(paneId, direction);
   haptic(4);
@@ -291,6 +296,7 @@ export async function sendPage(direction: "up" | "down"): Promise<void> {
   let mutationAckAt: number | null = null;
   try {
     const written = await pageTurn(() => {
+      if (composeBlock() || liveOwnerMoved(owner)) return null;
       if (liveSession() !== session || openPaneId() !== paneId || currentScreen() !== "pane" || isFullTerminal()) return null;
       const baselineHash = livePaneHash();
       const baselineText = livePaneText();

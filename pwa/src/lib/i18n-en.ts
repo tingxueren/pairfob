@@ -185,6 +185,9 @@ export const en: { [K in keyof typeof zh]: string } = {
   "home.settings": "Settings",
   "inbox.title": "Needs you · All computers",
   "inbox.pending": "{n} not checked",
+  "inbox.reason": "Waiting for approval or input",
+  "inbox.next": "Next request",
+  "inbox.return": "Back to requests",
   "draft.inGroup": "Draft in this group",
   "inbox.waiting": "{n} waiting",
   "inbox.finished": "{n} done",
@@ -581,6 +584,7 @@ export const en: { [K in keyof typeof zh]: string } = {
   "term.readingScreen": "Reading the screen on the computer",
   "term.waitingComputer": "The computer is out of reach; this resumes on its own",
   "term.newOutput": "new output",
+  "term.clipped": "Earlier lines expired · Latest",
   "term.jumpLines": "{n} new lines",
 
   "chrome.backList": "Back to the session list",

@@ -28,6 +28,25 @@ describe("attachment message", () => {
 });
 
 describe("send gate", () => {
+  test("a pending upload cannot authorise a new agent on the same terminal", async () => {
+    const { connectSendAttachments } = await import("./send-gate");
+    const { applySnapshot, resetDashboard } = await import("../../dashboard/catalog-store");
+    const replace = (instance: string) => applySnapshot({ panes: [{ pane_id: "shared", workspace_id: "w",
+      terminal_id: "term", agent: "codex", agent_instance_id: instance }] });
+    let ready!: () => void;
+    let sends = 0;
+    selectPane("shared");
+    replace("first");
+    connectSendAttachments({
+      state: () => state({ readyPaths: ["ready"] }), subscribe: changed => { ready = changed; return () => {}; },
+      acceptPaste: () => false, markSent: () => {}, retryBlocked: () => {}, dropBlocked: () => {},
+    });
+    await requestSend(() => { sends++; }, state({ pending: 1 }));
+    replace("second");
+    ready();
+    expect(sends).toBe(0);
+    resetDashboard();
+  });
   test("dropping a blocked file cannot retarget a message to a replacement session with the same pane id", async () => {
     const { connectSendAttachments, sendWithoutBlocked } = await import("./send-gate");
     const { attachLiveSession, liveSession } = await import("../../computers/catalog-store");

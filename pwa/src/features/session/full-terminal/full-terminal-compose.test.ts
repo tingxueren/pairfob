@@ -215,7 +215,7 @@ describe("complete-terminal compose input", () => {
     expect(sent).toEqual(["拼音"]);
   });
 
-  test("submits Chromium-style composing Enter exactly once after compositionend", async () => {
+  test("Chromium candidate Enter commits text without submitting", async () => {
     const sent: Array<[string, boolean]> = [];
     const root = render((text, enter) => {
       sent.push([text, enter]);
@@ -235,9 +235,9 @@ describe("complete-terminal compose input", () => {
     act(() => { form.requestSubmit(); });
     dispatchKey(input, "keyup", { key: "Enter" });
     await act(async () => { await Promise.resolve(); });
-    expect(sent).toEqual([["中文完成", true]]);
-    expect(input.value).toBe("");
-    expect(composeDraft()).toBe("");
+    expect(sent).toEqual([]);
+    expect(input.value).toBe("中文完成");
+    expect(composeDraft()).toBe("中文完成");
   });
 
   test("a late candidate after key release or blur is never sent by the old Enter", async () => {
@@ -258,7 +258,7 @@ describe("complete-terminal compose input", () => {
     }
   });
 
-  test("submits WebKit-style Enter when compositionend precedes keydown", () => {
+  test("WebKit keycode 229 is still a candidate after compositionend", () => {
     const sent: Array<[string, boolean]> = [];
     const root = render((text, enter) => {
       sent.push([text, enter]);
@@ -274,7 +274,8 @@ describe("complete-terminal compose input", () => {
     dispatchKey(input, "keydown", { key: "Enter", repeat: true }, 229);
     act(() => { form.requestSubmit(); });
     dispatchKey(input, "keyup", { key: "Enter" });
-    expect(sent).toEqual([["候选词", true]]);
+    expect(sent).toEqual([]);
+    expect(composeDraft()).toBe("候选词");
   });
 
   test("preserves an IME draft when delivery is not ready and retries only on a new Enter", async () => {
@@ -291,6 +292,9 @@ describe("complete-terminal compose input", () => {
     fire(input, "compositionend");
     dispatchKey(input, "keyup", { key: "Enter" });
     await act(async () => { await Promise.resolve(); });
+    expect(attempts).toEqual([]);
+    dispatchKey(input, "keydown", { key: "Enter" });
+    dispatchKey(input, "keyup", { key: "Enter" });
     expect(attempts).toEqual([["暂存中文", true]]);
     expect(input.value).toBe("暂存中文");
     expect(composeDraft()).toBe("暂存中文");

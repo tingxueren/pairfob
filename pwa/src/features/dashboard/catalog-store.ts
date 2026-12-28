@@ -124,6 +124,11 @@ export function selectedAgent(): DashboardAgentCard | undefined {
   return card ? detach({ ...card }) : undefined;
 }
 
+export function livePaneIdentity(paneId: string) {
+  const row = read().agents.find(agent => agent.paneId === paneId);
+  return row && { runtimeSession: row.runtimeSession, terminalId: row.terminalId, agentInstanceId: row.agentInstanceId };
+}
+
 /**
  * Detached live cards. Action-time: a write is visible here immediately, not
  * only on the published snapshot. The caller cannot edit canonical identity.

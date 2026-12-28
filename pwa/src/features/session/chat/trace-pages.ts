@@ -79,7 +79,10 @@ function absorbPending(items: readonly AgentTraceItem[]): void {
 function pendingBoundary(items: readonly AgentTraceItem[]): number {
   const baseline = chatSnapshot().agentTracePendingBase;
   let index = 0;
-  while (index < baseline.length && index < items.length && sameTracePosition(baseline[index], items[index])) {
+  while (index < baseline.length && index < items.length) {
+    const before = baseline[index];
+    const after = items[index];
+    if (!sameTracePosition(before.at == null || after.at == null ? { ...before, at: after.at } : before, after)) break;
     index += 1;
   }
   return index;

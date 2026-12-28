@@ -9,7 +9,7 @@ import { useConnectionContact, useRuntime } from "../../connection/hooks";
 import { operationBusy } from "../../operations/capabilities-store";
 import { currentHerdStatusInput, herdLiveness } from "../../connection/runtime-status";
 import type { SessionHandlers } from "./view";
-import { useRef, type ReactNode } from "react";
+import { createContext, useContext, useRef, type ReactNode } from "react";
 import { AgentAvatar, BackButton, Button, Swap } from "../../../shared/ui/primitives";
 import { useDomain } from "../../../shared/react/use-domain";
 import { isDesk, isRoomy } from "../../../app/viewport";
@@ -53,10 +53,13 @@ function useContactLost(): boolean {
  * `reading` is a screen's own reading control (the chat's size); guided and the
  * complete terminal pass nothing, so their header keeps exactly two targets.
  */
+export const InboxActions = createContext<ReactNode>(null);
+
 export function SessionActions({ onWorkspace, onMenu, reading }: { onWorkspace: () => void; onMenu: () => void; reading?: ReactNode }) {
   const inspector = useDomain(inspectorStore).open;
   const pressed = isRoomy() ? inspector : undefined;
   return <div className="chrome-actions">
+    {useContext(InboxActions)}
     {reading}
     <Button className="icon-btn icon-workspace" aria-label={t("workspace.open")} title={t("workspace.open")}
       aria-pressed={pressed} onClick={onWorkspace}><FolderOpen size={20} aria-hidden="true" /></Button>

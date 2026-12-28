@@ -23,6 +23,7 @@
         const { RecoveryDiagnostics } = await import("/src/lib/protocol/recovery-diagnostics.ts");
         const { liveSession } = await import("/src/features/computers/catalog-store.ts");
         const { reconnectLiveSessions } = await import("/src/features/connection/controller.ts");
+        const { requireFreshTarget } = await import("/src/features/session/recovery/owner.ts");
         const qa = window.qa;
         const timer = new RecoveryDiagnostics();
         const active = liveSession();
@@ -30,6 +31,7 @@
         qa.clearCalls();
         timer.start();
         qa.setConnectionPhase("verifying");
+        requireFreshTarget(active);
         qa.emit({ type: "checking" });
         reconnectLiveSessions();
         reconnectLiveSessions();
@@ -49,8 +51,11 @@
       assert(before.map(x => x.event).join() === "recovery_start,recovery_cached_view", source + " cached " + JSON.stringify(before));
       await page.evaluate(() => window.finishRecovery());
       await settle();
+      assert(!(await detail()).some(row => row.event === 'recovery_send_ready'), 'socket alone enabled cached input');
       await page.evaluate(async source => {
-        const { refreshSnapshot, refreshPaneRead } = await import("/src/features/connection/controller.ts");
+        const { refreshSnapshot, refreshPaneRead, refreshHerdConfig } = await import("/src/features/connection/controller.ts");
+        await refreshHerdConfig();
+        await refreshSnapshot();
         for (let i = 0; i < 2; i++) {
           if (source === "AgentTrace") await window.qa.refreshChat();
           else if (source === "PaneRead") await refreshPaneRead();
@@ -66,7 +71,8 @@
       assert(!JSON.stringify(rows).includes("诊断里"), "draft reached diagnostics");
       assert(rows.every(x => Number.isFinite(x.recovery_elapsed_ms) && x.recovery_elapsed_ms >= 0), "invalid timing");
       assert(await page.evaluate(() => !window.qa.calls.some(c => c.kind === "mutation")), source + " sent a mutation");
-      results.push(source);
+      results.push([source, ...["recovery_cached_view", "recovery_first_data", "recovery_send_ready"]
+        .map(event => byEvent(event)[0]?.recovery_elapsed_ms ?? null)]);
     }
   }
   await page.evaluate(() => window.qa.setScene("terminal-frame"));
@@ -110,5 +116,23 @@
   assert(await send.isEnabled() && await readySamples() === 1, "missed the usable terminal");
   assert(await field.inputValue() === "等待终端", "lost the terminal draft");
   assert(await page.evaluate(() => !window.qa.calls.some(c => c.kind === "mutation")), "reconnect sent terminal input");
-  return { runs: results.length, sources: [...new Set(results)], bridgeReady: true };
+  await page.evaluate(async () => {
+    const {requireFreshTarget} = await import('/src/features/session/recovery/owner.ts');
+    const {liveSession} = await import('/src/features/computers/catalog-store.ts');
+    const {refreshHerdConfig, refreshSnapshot} = await import('/src/features/connection/controller.ts');
+    window.qa.clearCalls();
+    requireFreshTarget(liveSession());
+    window.qa.emit({type:'disconnected'});
+    window.qa.emit({type:'connected'});
+    await refreshHerdConfig();
+    window.qa.hold('snapshot');
+    window.newSnapshot = refreshSnapshot();
+    window.dispatchEvent(new Event('resize'));
+  });
+  await settle();
+  assert(await page.evaluate(() => !window.qa.calls.some(call => ['terminalOpen','terminalResize','terminalInput'].includes(call.method))), 'unverified PTY mutation');
+  await page.evaluate(async () => { window.qa.release('snapshot'); await window.newSnapshot; });
+  await page.waitForFunction(() => window.qa.calls.some(call => call.method === 'terminalOpen'));
+  assert(await page.evaluate(() => !window.qa.calls.some(call => call.method === 'terminalInput')), 'replayed input');
+  return { runs: results.length, timings: results, bridgeReady: true };
 })

@@ -15,6 +15,7 @@ const { setOperationBusy } = await import("../../operations/capabilities-store")
 const { attachLiveSession } = await import("../../computers/catalog-store");
 const { setPhase } = await import("../../connection/connection-store");
 const { noteSnapshot } = await import("./unread");
+const { atBottom, guidedCapturePan, restoreTermScroll } = await import("./term");
 const { SessionTerminal } = await import("./session-terminal");
 
 // The preference setters below (setDefaultComposeLive / setKeysExpanded /
@@ -256,8 +257,28 @@ describe("the new-output chip says how much arrived", () => {
 });
 
 describe("terminal scroll restoration", () => {
-  test("applies scroll after replaceChildren and again on the next frame", () => {
-    expect(termSource).toContain("export function restoreTermScroll");
-    expect(termSource).toContain("requestAnimationFrame(apply)");
+  test("a small native pan after paint owns both axes on the next frame", async () => {
+    paint();
+    const term = appRoot().querySelector<HTMLElement>(".term")!;
+    Object.defineProperties(term, { scrollHeight: { value: 988 }, clientHeight: { value: 100 } });
+    term.scrollTop = 888;
+    restoreTermScroll(term, { top: 0, left: 0, bottom: true });
+    term.scrollTop -= 16;
+    term.scrollLeft = 8;
+    expect(atBottom(term)).toBeFalse();
+    expect(guidedCapturePan(-16)).toBeFalse();
+    await new Promise(requestAnimationFrame);
+    expect([term.scrollTop, term.scrollLeft]).toEqual([872, 8]);
+    term.scrollTop = 887.5;
+    expect(atBottom(term)).toBeTrue();
+    expect(guidedCapturePan(-16)).toBeTrue();
+  });
+
+  test("only confirmed rolling snapshots displace the reader's rows", () => {
+    noteSnapshot("p1", ["one", "two", "three", "four"], true);
+    expect(noteSnapshot("p1", ["two", "three", "four", "five"], false)).toBe(1);
+    expect(noteSnapshot("p1", ["two", "three", "new", "five"], false)).toBe(0);
+    expect(noteSnapshot("p1", ["five", "six", "seven", "eight"], false)).toBe(0);
+    expect(noteSnapshot("p1", ["six", "seven", "eight", "nine"], true)).toBe(0);
   });
 });

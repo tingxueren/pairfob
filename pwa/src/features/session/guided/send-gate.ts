@@ -1,4 +1,5 @@
 import { openPaneId } from "../session-store";
+import { paneOwnerKey } from "../pane-owner";
 import { liveSession } from "../../computers/catalog-store";
 import { composeIME } from "../compose-store";
 import { composeBlock, subscribeComposeConnection } from "../compose-connection";
@@ -65,10 +66,10 @@ export type SendGateSnapshot = Readonly<{
   issue: boolean;
 }>;
 
-type Pending = { paneId: string; session: ReturnType<typeof liveSession>; run: SendRun };
+type Pending = { owner: string; session: ReturnType<typeof liveSession>; run: SendRun };
 
 function ownsSend(pending: Pending): boolean {
-  return pending.paneId === openPaneId() && pending.session === liveSession() && !composeIME() && !composeBlock();
+  return pending.owner === paneOwnerKey(openPaneId()) && pending.session === liveSession() && !composeIME() && !composeBlock();
 }
 
 let waiting: Pending | null = null;
@@ -127,7 +128,7 @@ function uploadsSettled(): void {
  */
 export function requestSend(run: SendRun, state: GateAttachments = port.state()): void | Promise<void> {
   if (composeIME() || composeBlock()) return;
-  const requested = { paneId: openPaneId(), session: liveSession(), run };
+  const requested = { owner: paneOwnerKey(openPaneId()), session: liveSession(), run };
   issue = null;
   if (state.pending > 0) {
     waiting = requested;

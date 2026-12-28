@@ -95,6 +95,7 @@ const KEYBOARD_SETTLE_MS = 90;
 
 let keyboardOpen = false;
 let settleTimer = 0;
+let pendingInset: number | undefined;
 let keyboardListener: ((open: boolean) => void) | undefined;
 
 export function keyboardIsOpen(): boolean {
@@ -109,6 +110,8 @@ export function keyboardIsOpen(): boolean {
  */
 function trackKeyboard(frame: ViewportFrame, onSettle?: (open: boolean) => void): void {
   const open = frame.kb >= KEYBOARD_MIN_PX;
+  if (pendingInset === frame.kb) return;
+  pendingInset = frame.kb;
   window.clearTimeout(settleTimer);
   settleTimer = window.setTimeout(() => {
     if (open === keyboardOpen) return;
@@ -226,6 +229,7 @@ export function bindVisualViewport(onResize: () => void, onKeyboard?: (open: boo
     clearSyncTimers();
     window.clearTimeout(settleTimer);
     settleTimer = 0;
+    pendingInset = undefined;
     keyboardListener = undefined;
     keyboardOpen = false;
     viewportFrame = undefined;

@@ -26,15 +26,18 @@
     const connect = async pair => {
       if (clients.has(pair.daemonId)) throw Error("Repeated handshake");
       const i = pairs.findIndex(p => p.daemonId === pair.daemonId);
-      const stub = { ...wire, close() {}, onEvent() { return () => {}; },
+      const listeners = new Set();
+      slots[i].emit = type => listeners.forEach(listener => listener({type}));
+      const stub = { ...wire, close() {}, onEvent(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+        paneRead: async () => ({text:`Review ${i}\n$ fixture-${i}\n› 1. Allow\n  2. Deny`, hash:'a'.repeat(64)}),
         getConfig: async () => ({ ...await wire.getConfig(), daemon_id: pair.daemonId, hostname: pair.alias }),
         snapshot: async () => {
           slots[i].reads++;
           if (slots[i].wait) await slots[i].wait;
           const data = await wire.snapshot();
           const task = data.panes.find(p => p.pane_id === pane);
-          Object.assign(task, { label: "Review " + i, terminal_id: "tty-" + i, agent: "codex",
-            agent_instance_id: "occupant-" + slots[i].owner, agent_status: i === 1 ? "done" : "blocked",
+          Object.assign(task, { label: slots[i].same ? 'Review Shared' : "Review " + i, terminal_id: "tty-" + i, agent: "codex",
+            agent_instance_id: "occupant-" + slots[i].owner, agent_status: slots[i].revoked ? "idle" : i === 1 ? "done" : "blocked",
             completion_id: i === 1 ? "finish" : undefined, history_available: true });
           data.panes = [task];
           return data;
@@ -61,6 +64,17 @@
   check(await overview.evaluate(el => el.offsetHeight >= 44 && el.scrollWidth <= el.clientWidth + 1), "compact switch target");
   const start = await status();
   check(start.length === 4 && start.filter(row => !row[3]).length === 3, "unseen computers counted " + JSON.stringify(start));
+  const preview = page.locator('.inbox-first:visible').first();
+  check((await preview.textContent()).includes('Studio') && (await preview.textContent()).includes('Review 0'), 'missing machine and task');
+  await page.evaluate(() => {
+    const state = window.allQA;
+    state.slots[0].wait = new Promise(resolve => { state.resume = resolve; });
+    void state.ctrl.refreshSnapshot();
+  });
+  await press(preview);
+  await page.evaluate(() => window.allQA.resume());
+  await page.waitForFunction(() => window.allQA.nav.currentScreen() === 'pane' && window.allQA.current() === 0);
+  check(await page.evaluate(() => window.allQA.state.openPaneId() === window.allQA.pane), 'quick preview opened wrong request');
   await page.evaluate(async () => { for (const i of [1, 2, 3]) await window.allQA.choose(i); });
   const seen = await status();
   check(seen.every(r => r[3] && r[4] && r[1] + r[2] === 1), "retained states " + JSON.stringify(seen));
@@ -86,14 +100,76 @@
   const before = await counts();
   await open();
   check(await counts() === before, "opening the inbox polled computers");
+  check(await page.locator('.computer-inbox .card-status.is-blocked').count() === 3, 'missing blocked summaries');
+  const currentTask = page.locator('.computer-inbox .menu-choice').filter({hasText:'Review 3'}).first();
+  await page.evaluate(async () => {
+    const state = window.allQA;
+    state.slots[3].revoked = true;
+    await state.ctrl.refreshSnapshot();
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll('.computer-inbox .menu-choice')].some(item => item.disabled && item.textContent.includes('Review 3')));
+  await page.evaluate(async () => {
+    const state = window.allQA;
+    state.slots[3].revoked = false;
+    state.slots[3].emit('checking');
+  });
+  check(await currentTask.isDisabled(), 'checking left an actionable request');
+  await page.evaluate(async () => {
+    const state = window.allQA;
+    const slot = state.slots[3];
+    const {composeBlock} = await import('/src/features/session/compose-connection.ts');
+    const {queueKey} = await import('/src/features/session/guided/keys.ts');
+    state.blocked = () => {
+      if (!composeBlock()) return false;
+      queueKey('enter');
+      return !window.qa.calls.some(call => call.method === 'sendKeys');
+    };
+    slot.wait = new Promise(resolve => { state.finishOld = resolve; });
+    state.earlierReads = slot.reads;
+    slot.emit('connected');
+  });
+  await page.waitForFunction(() => window.allQA.slots[3].reads > window.allQA.earlierReads);
+  check(await page.evaluate(() => {
+    const state = window.allQA;
+    const slot = state.slots[3];
+    slot.emit('checking');
+    slot.wait = new Promise(resolve => { state.finishFresh = resolve; });
+    slot.emit('connected');
+    state.finishOld();
+    return state.blocked();
+  }), 'reconnected before recovery');
+  await page.waitForFunction(() => window.allQA.slots[3].reads > window.allQA.earlierReads + 1);
+  check(await page.evaluate(() => window.allQA.blocked()), 'stale snapshot unlocked writes');
+  await page.evaluate(() => window.allQA.finishFresh());
+  await page.waitForFunction(() => window.allQA.read()[0].verifiedAt && window.allQA.read()[0].waiting);
+  check(await currentTask.isEnabled(), 'restored request stayed disabled');
   if (await page.locator(".rail .all-computers:visible").count()) {
     await pick(3);
     await page.waitForFunction(() => window.allQA.current() === 3 && window.allQA.nav.currentScreen() === "pane");
     await open();
   }
+  await page.evaluate(() => {
+    const body = document.querySelector('.computer-inbox[open] .sheet-body');
+    body.addEventListener('click', () => { window.savedInboxTop = body.scrollTop; }, {capture:true, once:true});
+    body.scrollTop = 60;
+  });
   await pick(0);
   await page.waitForFunction(() => window.allQA.current() === 0 && window.allQA.nav.currentScreen() === "pane", null, { timeout: 5800 });
   check(await page.evaluate(() => window.allQA.state.openPaneId() === window.allQA.pane), "wrong pane");
+  await press(page.locator('.inbox-next:visible').first());
+  await page.waitForFunction(() => window.allQA.current() === 2 && window.allQA.nav.currentScreen() === 'pane');
+  await press(page.locator('.inbox-return:visible').first());
+  await page.locator('.computer-inbox[open]').waitFor();
+  const first = await page.locator('.computer-inbox[open] .menu-section-title').first().textContent();
+  check(first.includes('Mini'), 'lost inbox order: ' + first);
+  await page.waitForTimeout(300);
+  const position = await page.evaluate(() => {
+    const body = document.querySelector('.computer-inbox[open] .sheet-body');
+    return [window.savedInboxTop, body.scrollTop, body.scrollHeight - body.clientHeight];
+  });
+  check(Math.abs(position[1] - Math.min(position[0], position[2])) < 2, 'lost list offset ' + position);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
   await page.evaluate(async () => {
     window.allQA.slots[2].owner++;
     await window.allQA.choose(3);
@@ -168,6 +244,26 @@
   await page.waitForFunction(() => window.allQA.current() === 1 && window.allQA.nav.currentScreen() === "pane");
   check(await page.evaluate(() => window.allQA.state.openPaneId() === window.allQA.pane), "search opened another pane");
   await page.evaluate(async () => { await window.allQA.choose(0); });
+  await open();
+  await page.evaluate(() => { window.allQA.slots[3].revoked = true; });
+  await pick(3);
+  await page.waitForFunction(() => window.allQA.current() === 3 && window.allQA.read()[0].verifiedAt && !window.allQA.read()[0].waiting);
+  check(await page.evaluate(() => window.allQA.nav.currentScreen() === 'home'), 'revoked request opened a pane');
+  await page.evaluate(() => window.allQA.choose(0));
+  await page.evaluate(async () => {
+    const state = window.allQA;
+    state.slots[0].same = state.slots[2].same = true;
+    await state.ctrl.refreshSnapshot();
+    await state.choose(2);
+    state.ctrl.startPolling();
+  });
+  await open();
+  const shared = page.locator('.computer-inbox .menu-choice').filter({hasText:'Review Shared'});
+  check(await shared.count() === 2, 'same-name requests missing');
+  await press(shared.first());
+  await page.waitForFunction(() => window.allQA.nav.currentScreen() === 'pane');
+  check(await page.evaluate(() => window.allQA.current() === 2), 'wrong same-name machine');
+  await page.locator('.term:visible,.needs-screen:visible').filter({hasText:'fixture-2'}).first().waitFor();
   // Unpairing or changing the matched device must remove the old projection.
   check(await page.evaluate(async () => {
     const q = window.allQA;
@@ -178,5 +274,5 @@
   }), "re-paired machine exposed old inbox");
   check(await page.evaluate(() => !window.qa.calls.some(c => ["promptAgent", "sendKeys", "sendText", "terminalInput",
     "createTab", "createConversation"].includes(c.method))), "switch issued user input");
-  return { computers: 4, reused: true, changedOwner: "stopped" };
+  return { computers: 4, reused: true, changedOwner: "stopped", revoked: "stopped", position };
 })

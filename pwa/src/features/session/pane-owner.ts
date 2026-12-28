@@ -8,12 +8,12 @@
  * is never shown for an occupant that did not produce it.
  */
 import { currentDaemonId, liveSession } from "../computers/catalog-store";
-import { liveAgents } from "../dashboard/catalog-store";
+import { livePaneIdentity } from "../dashboard/catalog-store";
 
 /** Empty when there is no live session, or no pane open. */
 export function paneOwnerKey(paneId: string): string {
   if (!paneId || !liveSession()) return "";
-  const agent = liveAgents().find((item) => item.paneId === paneId);
+  const agent = livePaneIdentity(paneId);
   return JSON.stringify([
     currentDaemonId(),
     agent?.runtimeSession || "",

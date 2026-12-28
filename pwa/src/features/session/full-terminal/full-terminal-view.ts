@@ -6,7 +6,7 @@ import { composeLive } from "../compose-store";
 import { isFullTerminal, openPaneId } from "../session-store";
 import { fullTerminalOwnerKey } from "./full-terminal-engine";
 import { sameFullTerminalView } from "./model";
-import type { FullTerminalStage } from "./full-terminal-state";
+import type { FullTerminalStage, FullTerminalStatus } from "./full-terminal-state";
 
 export type FullTerminalViewSnapshot = {
   owner: string;
@@ -71,6 +71,13 @@ export function publishFullTerminalView(next: FullTerminalViewSnapshot): void {
 
 export function resetFullTerminalView(): void {
   publishFullTerminalView(emptySnapshot);
+}
+
+export function terminalStatusView(status: FullTerminalStatus, opening: boolean, bridgeId: string, keyboardOpen: boolean) {
+  return buildFullTerminalView({
+    stage: status.stage, hasFrame: status.hasFrame, detail: status.detail, retry: status.retry,
+    opening, bridgeId, keyboardOpen,
+  });
 }
 
 export function buildFullTerminalView(state: {

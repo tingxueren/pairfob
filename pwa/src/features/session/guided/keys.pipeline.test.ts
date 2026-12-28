@@ -83,6 +83,109 @@ async function settleMicrotasks(): Promise<void> {
   for (let i = 0; i < 30; i++) await Promise.resolve();
 }
 
+test("a slow first write cannot release a truncated command or prepend parked text after a mode change", async () => {
+  const { insertCompose, flushLiveInput } = await import("./compose");
+  const { setComposeLive, composeLive, composeDraft, resetComposeField } = await import("../compose-store");
+  const { switchComposeView, resetComposeDrafts } = await import("../drafts/compose-drafts");
+  const { setAgentChat } = await import("../session-store");
+  const { setPhase } = await import("../../connection/connection-store");
+  const first = deferred<void>();
+  const received: string[] = [];
+  setPhase("live"); setScreen("pane"); selectPane("slow"); setComposeLive(true);
+  attachLiveSession({ isConnected: () => true,
+    sendText: async (_pane: string, text: string) => { received.push(text); await first.promise; },
+    sendKeys: async (_pane: string, keys: string[]) => { received.push(...keys); },
+  } as unknown as LiveSession);
+  bindPaneRefresh(async () => null);
+  try {
+    insertCompose("first");
+    const pending = flushLiveInput();
+    insertCompose("second");
+    queueKey("enter");
+    switchComposeView(() => setAgentChat(true));
+    first.resolve();
+    await pending;
+    await settleMicrotasks();
+    expect(received).toEqual(["first"]);
+    switchComposeView(() => setAgentChat(false));
+    expect(composeLive()).toBeFalse();
+    expect(composeDraft()).toBe("second");
+    insertCompose("x");
+    await flushLiveInput();
+    expect(received).toEqual(["first"]);
+  } finally { resetComposeField(); resetComposeDrafts(); }
+});
+
+test("several live fragments held by a slow key park in typing order", async () => {
+  const { insertCompose, flushLiveInput } = await import("./compose");
+  const { setComposeLive, composeDraft, resetComposeField } = await import("../compose-store");
+  const { switchComposeView, resetComposeDrafts } = await import("../drafts/compose-drafts");
+  const { setAgentChat } = await import("../session-store");
+  const { setPhase } = await import("../../connection/connection-store");
+  const slow = deferred<void>();
+  const text: string[] = [];
+  setPhase("live"); setScreen("pane"); selectPane("ordered"); setComposeLive(true);
+  attachLiveSession({ isConnected: () => true,
+    sendText: async (_pane: string, value: string) => { text.push(value); },
+    sendKeys: () => slow.promise,
+  } as unknown as LiveSession);
+  bindPaneRefresh(async () => null);
+  try {
+    queueKey("left"); queueKey("right");
+    for (const letter of "abc") insertCompose(letter);
+    switchComposeView(() => setAgentChat(true));
+    slow.resolve();
+    await flushKeys();
+    await flushLiveInput();
+    switchComposeView(() => setAgentChat(false));
+    expect(text).toEqual([]);
+    expect(composeDraft()).toBe("abc");
+  } finally { resetComposeField(); resetComposeDrafts(); }
+});
+
+test("a new guided incarnation sends the first text before Enter", async () => {
+  const { insertCompose, flushLiveInput } = await import("./compose");
+  const { setComposeLive } = await import("../compose-store");
+  const { switchComposeView } = await import("../drafts/compose-drafts");
+  const { setAgentChat } = await import("../session-store");
+  const received: string[] = [];
+  setScreen("pane"); selectPane("p1"); setComposeLive(true);
+  attachLiveSession({ isConnected: () => true,
+    sendText: async (_pane: string, text: string) => { received.push(text); },
+    sendKeys: async (_pane: string, keys: string[]) => { received.push(...keys); },
+  } as unknown as LiveSession);
+  bindPaneRefresh(async () => null);
+  try {
+    insertCompose("first");
+    await flushLiveInput();
+    switchComposeView(() => setAgentChat(true));
+    switchComposeView(() => setAgentChat(false));
+    insertCompose("second");
+    await flushLiveInput();
+    queueKey("enter");
+    await settleMicrotasks();
+    expect(received).toEqual(["first", "second", "enter"]);
+  } finally { setComposeLive(false); }
+});
+
+test("a queue held behind a key acknowledgement never reaches a replacement agent", async () => {
+  const { applySnapshot, resetDashboard } = await import("../../dashboard/catalog-store");
+  const replace = (id: string) => applySnapshot({ panes: [{ pane_id: "p1", workspace_id: "w1", terminal_id: "t1",
+    agent: "codex", agent_instance_id: id }] });
+  const first = deferred<void>();
+  let calls = 0;
+  attachLiveSession({ isConnected: () => true, sendKeys: () => { calls++; return first.promise; } } as unknown as LiveSession);
+  setScreen("pane"); selectPane("p1"); replace("old");
+  bindPaneRefresh(async () => null);
+  queueKey("left"); queueKey("right");
+  const drain = flushKeys();
+  replace("new");
+  first.resolve();
+  await drain;
+  expect(calls).toBe(1);
+  resetDashboard();
+});
+
 for (const change of ["pane", "session"] as const) {
   test(`late failure after ${change} change preserves the new queue and its drain`, async () => {
     const old = deferred<void>();

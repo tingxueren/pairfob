@@ -24,4 +24,6 @@ export const zhAgentInfo = {
   "promptProgress.blocked": "Agent 正在等待你的确认，请查看终端提示",
   "promptProgress.stalled": "已提交，但尚未观察到处理开始。可查看终端确认，请勿重复发送。",
   "promptProgress.unknown": "发送结果尚未确认，正在同步状态；请勿重复发送。",
+  "promptProgress.review": "消息可能已送达，请勿重发 · 核对原文",
+  "promptProgress.dismiss": "已核对，移除原文",
 } as const;

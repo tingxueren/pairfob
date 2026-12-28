@@ -10,8 +10,8 @@ export function createPromptProgress(agent: AgentCard, now = Date.now()): Prompt
 export function promptProgressMessage(progress: Readonly<PromptProgress> | null, agent: AgentCard | undefined, now: number) {
   if (!progress || !agent || agentObservationKey(agent) !== progress.owner) return null;
   if (progress.phase === "sending") return "promptProgress.sending" as const;
-  if (agent.status === "blocked") return "promptProgress.blocked" as const;
   if (progress.phase === "unknown") return "promptProgress.unknown" as const;
+  if (agent.status === "blocked") return "promptProgress.blocked" as const;
   if (progress.phase === "recorded") return "promptProgress.recorded" as const;
   if (progress.phase === "processing") return "promptProgress.processing" as const;
   // An already-running turn must never confirm that a newly submitted input began.

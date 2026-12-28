@@ -8,6 +8,7 @@
 import { applyCapabilities, clearCapabilities } from "../operations/capabilities-store";
 import { setCredential } from "../computers/catalog-store";
 import { applyRuntimeIdentity, runtimeStore, setIdentityPending, setPushEnabled } from "./runtime-store";
+import { acceptTargetConfig, catalogReadCurrent, requireFreshTarget } from "../session/recovery/owner";
 import { noticesStore, clearNotice } from "../../app/notices-store";
 import { batch } from "../../shared/model/domain-store";
 import { FRIENDLY_ERROR } from "../../lib/notices";
@@ -25,6 +26,7 @@ export type RuntimeObservationPorts = {
   refreshFromSession(): Promise<void>;
   commitView(): void;
   currentLive(): LiveSession | null;
+  documentVisible?(): boolean;
   currentCredential(): PairResult | null;
 };
 
@@ -90,7 +92,7 @@ function scheduleIdentityRetry(session: LiveSession, ports: RuntimeObservationPo
       cancelIdentityRetry();
       return;
     }
-    void refreshRuntimeState(ports).catch(() => undefined);
+    if (ports.documentVisible?.() !== false) void refreshRuntimeState(ports, true).catch(() => undefined);
   }, delay);
 }
 
@@ -113,9 +115,11 @@ export async function refreshHerdConfig(ports: RuntimeObservationPorts): Promise
   // attempt showed instead of starting the reading window over.
   if (!runtimeStore.get().runtimeKind && retryAttempts === 0) beginIdentityRead();
   if (!acceptedStillCurrent(request, session, ports)) return false;
+  const current = catalogReadCurrent(session);
   try {
+    const accept = acceptTargetConfig(session);
     const config = await readRuntimeConfig(session, true);
-    if (!acceptedStillCurrent(request, session, ports)) return false;
+    if (!current() || !acceptedStillCurrent(request, session, ports)) return false;
     // External daemon-version listeners can reenter here; revalidate after it.
     ports.acceptDaemonVersion(config);
     if (!acceptedStillCurrent(request, session, ports)) return false;
@@ -139,8 +143,14 @@ export async function refreshHerdConfig(ports: RuntimeObservationPorts): Promise
       applyCapabilities(operations.capabilities, operations.agentKinds);
       endIdentityRead();
     });
-    cancelIdentityRetry();
     if (!acceptedStillCurrent(request, session, ports)) return false;
+    if (runtimeKind === "herdr" || runtimeKind === "fake") {
+      cancelIdentityRetry();
+      accept();
+    } else {
+      requireFreshTarget(session);
+      scheduleIdentityRetry(session, ports);
+    }
     if (credential && hostname && credential.hostname !== hostname) {
       const updated = { ...credential, hostname, lastSeen: Math.floor(Date.now() / 1000) };
       setCredential(updated);
@@ -152,7 +162,7 @@ export async function refreshHerdConfig(ports: RuntimeObservationPorts): Promise
     }
     return true;
   } catch (error) {
-    if (!acceptedStillCurrent(request, session, ports)) return false;
+    if (!current() || !acceptedStillCurrent(request, session, ports)) return false;
     if (transientConfigFailure(error) && session.isConnected?.() === true) {
       // The read did not answer; that is not a state Herdr reported. Keep what
       // is known and ask again while this session stays connected. An identity
@@ -172,10 +182,11 @@ export async function refreshHerdConfig(ports: RuntimeObservationPorts): Promise
   }
 }
 
-export async function refreshRuntimeState(ports: RuntimeObservationPorts): Promise<void> {
+export async function refreshRuntimeState(ports: RuntimeObservationPorts, retry = false): Promise<void> {
   const session = ports.currentLive();
   const updated = await refreshHerdConfig(ports);
   if (!updated || ports.currentLive() !== session) return;
+  if (retry && (runtimeStore.get().runtimeKind === "offline" || ports.documentVisible?.() === false)) return;
   const notice = noticesStore.get().notice;
   if (runtimeStore.get().runtimeKind === "herdr" && notice?.text === FRIENDLY_ERROR.herdr_offline) clearNotice();
   ports.commitView();

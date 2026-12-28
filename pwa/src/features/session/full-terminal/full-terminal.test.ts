@@ -127,7 +127,8 @@ describe("complete-terminal chrome stays a distinct surface", () => {
     expect(openFn).not.toContain("render()");
     expect(openFn).toContain("terminalStatus.fail");
     expect(openFn).toContain('copy("ft.openFail"');
-    expect(openFn).toContain("if (!session.isConnected())");
+    expect(openFn).toContain("if (composeBlock())");
+    expect(openFn).toContain("if (!config || composeBlock()) return");
     expect(openFn).toContain("version !== bridgeVersion");
     expect(openFn.indexOf("version !== bridgeVersion", openFn.indexOf("catch (error)"))).toBeGreaterThan(
       openFn.indexOf("catch (error)"),
@@ -171,7 +172,8 @@ describe("complete-terminal chrome stays a distinct surface", () => {
     expect(eventFn).toContain("remoteGrid = nextRemote");
     expect(eventFn).toContain("requestResize(fit(), nextRemote)");
     expect(eventFn).toContain("frameGate.settle(sequence, frame.full");
-    expect(eventFn.indexOf("frameGate.settle(sequence, frame.full")).toBeLessThan(eventFn.indexOf("writer?.reset()"));
+    expect(eventFn.indexOf("frameGate.settle(sequence, frame.full")).toBeLessThan(eventFn.indexOf("scheduleTerminalWrite(writer"));
+    expect(eventFn.indexOf("scheduleTerminalWrite(writer")).toBeLessThan(eventFn.indexOf("writer.reset()"));
     expect(eventFn.indexOf("frameGate.settle(sequence, frame.full")).toBeLessThan(eventFn.indexOf("writer.write(frame.data"));
     const bindFn = fn("function bindInput(", "async function mount(");
     // xterm's own resize event asks for the fitted size, never its clamped display grid.

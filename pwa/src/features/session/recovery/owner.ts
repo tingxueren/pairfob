@@ -1,5 +1,6 @@
 import type { DashboardAgentCard } from "../../../lib/dashboard";
 import type { LiveSession } from "../../../lib/protocol/session-types";
+import { resetRuntimeConfigReads } from "../../../lib/protocol/runtime-config-read";
 import { runtimeLiveness } from "../../../lib/runtime-liveness";
 import { currentDaemonId, currentDeviceId, currentHerdSession, liveSession } from "../../computers/catalog-store";
 import { networkOnline, phase } from "../../connection/connection-store";
@@ -17,6 +18,34 @@ let fresh: {
   daemon: string | null;
 } | null = null;
 const observers = new Set<() => void>();
+let revision = 0;
+
+export function catalogRevision(): number { return revision; }
+
+const recovery = new WeakMap<LiveSession, { configReady: boolean }>();
+
+export function requireFreshTarget(session: LiveSession): void {
+  resetRuntimeConfigReads();
+  recovery.set(session, { configReady: false });
+  fresh = null;
+  for (const listener of observers) listener();
+}
+
+export function targetPending(session: LiveSession): boolean {
+  return recovery.has(session);
+}
+
+export function acceptTargetConfig(session: LiveSession): () => void {
+  const attempt = recovery.get(session);
+  return () => {
+    if (attempt && recovery.get(session) === attempt) recovery.set(session, { configReady: true });
+  };
+}
+
+export function catalogReadCurrent(session: LiveSession): () => boolean {
+  const attempt = recovery.get(session);
+  return () => attempt === recovery.get(session);
+}
 
 export function subscribeCatalogProof(listener: () => void): () => void {
   observers.add(listener);
@@ -25,6 +54,10 @@ export function subscribeCatalogProof(listener: () => void): () => void {
 
 export function noteFreshCatalog(session: LiveSession): void {
   if (liveSession() !== session) return;
+  const attempt = recovery.get(session);
+  if (attempt && (!attempt.configReady || !session.isConnected() || !networkOnline() || session.isChecking?.())) return;
+  recovery.delete(session);
+  revision++;
   fresh = { at: Date.now(), session, view: liveView(), herd: currentHerdSession(), device: currentDeviceId(), daemon: currentDaemonId() };
   for (const listener of observers) listener();
 }
@@ -72,7 +105,7 @@ export function stillDisplays(owner: RecoveryOwner): boolean {
   return displayedOwner(owner.paneId)?.identity === owner.identity;
 }
 
-function displayedOwner(paneId: string): RecoveryOwner | null {
+export function displayedOwner(paneId: string): RecoveryOwner | null {
   const rows = dashboardStore.get().agents.filter(card => card.paneId === paneId);
   return rows.length === 1 ? rowOwner(rows[0]) : null;
 }

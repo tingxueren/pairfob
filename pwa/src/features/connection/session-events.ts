@@ -4,7 +4,7 @@
  * Transport facts go through the connection domain. Snapshot/pane-read follow-up
  * is decided here and handed to ports; `#app` paint stays a shell adapter.
  */
-import { retireCatalogProof } from "../session/recovery/owner";
+import { requireFreshTarget } from "../session/recovery/owner";
 import { recordConnectionDiagnostic } from "../../lib/protocol/connection-diagnostics";
 import {
   noteP2PAttempt,
@@ -67,7 +67,7 @@ export function observeSessionEvent(
   // and replace that owner, so each continuation revalidates before writing.
   const stillActive = () => liveSession() === session && currentDaemonId() === daemonId;
   if (event.type === "checking" || event.type === "disconnected" || event.type === "reconnecting" || event.type === "terminal") {
-    retireCatalogProof();
+    requireFreshTarget(session);
     if (!stillActive()) return;
   }
   if (ports.handleGuidedEvent(event)) return;

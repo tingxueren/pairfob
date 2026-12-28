@@ -47,7 +47,6 @@ export type FullTerminalControlsOptions = {
 
 export type ComposeEnterPolicyState = Readonly<{
   composing: boolean;
-  pendingSubmit: boolean;
   suppressUntilEnterUp: boolean;
 }>;
 
@@ -75,7 +74,6 @@ export function requestFullTerminalPadEnter(root: ParentNode): void {
 
 export const INITIAL_COMPOSE_ENTER_POLICY: ComposeEnterPolicyState = {
   composing: false,
-  pendingSubmit: false,
   suppressUntilEnterUp: false,
 };
 
@@ -85,7 +83,7 @@ export function reduceComposeEnterPolicy(
 ): Readonly<{ state: ComposeEnterPolicyState; action: ComposeEnterPolicyAction }> {
   if (event.type === "compositionstart") {
     return {
-      state: { composing: true, pendingSubmit: false, suppressUntilEnterUp: false },
+      state: { composing: true, suppressUntilEnterUp: false },
       action: "pass",
     };
   }
@@ -93,17 +91,16 @@ export function reduceComposeEnterPolicy(
     return {
       state: {
         composing: false,
-        pendingSubmit: false,
-        suppressUntilEnterUp: current.pendingSubmit,
+        suppressUntilEnterUp: current.suppressUntilEnterUp,
       },
-      action: current.pendingSubmit ? "submit" : "pass",
+      action: "pass",
     };
   }
   if (event.type === "keyup") {
     if (!event.enter) return { state: current, action: "pass" };
     return {
       // A later compositionend cannot submit for an already released key.
-      state: { ...current, pendingSubmit: false, suppressUntilEnterUp: false },
+      state: { ...current, suppressUntilEnterUp: false },
       action: "pass",
     };
   }
@@ -117,12 +114,10 @@ export function reduceComposeEnterPolicy(
   if (current.suppressUntilEnterUp) return { state: current, action: "suppress" };
   if (current.composing || event.isComposing) {
     return {
-      state: { ...current, pendingSubmit: true },
+      state: { ...current, suppressUntilEnterUp: true },
       action: "defer",
     };
   }
-  // WebKit can end composition before delivering the Enter keydown. In that
-  // ordering this is a normal submit; the keyup gate still prevents repeats.
   return {
     state: { ...current, suppressUntilEnterUp: true },
     action: "submit",
@@ -262,7 +257,6 @@ export function bindFullTerminalCompose(
     ...INITIAL_COMPOSE_ENTER_POLICY,
     composing: composeIME(),
   };
-  let deferredSubmitQueued = false;
 
   const publish = (): void => {
     const draft = composeDraft();
@@ -296,19 +290,6 @@ export function bindFullTerminalCompose(
     enterPolicy = result.state;
     return result.action;
   };
-  const deferSubmitUntilCompositionSettles = (): void => {
-    if (deferredSubmitQueued) return;
-    deferredSubmitQueued = true;
-    // Firefox may deliver the final input immediately after compositionend,
-    // while Chromium updates the value before it. A microtask observes either
-    // ordering without relying on a timer or sending the unfinished candidate.
-    queueMicrotask(() => {
-      if (!alive || !deferredSubmitQueued) return;
-      deferredSubmitQueued = false;
-      if (enterPolicy.composing) return;
-      submit();
-    });
-  };
   const finishComposition = (): void => {
     if (!alive) return;
     // Publish IME completion and the fitted final text in ONE coherent write
@@ -321,9 +302,7 @@ export function bindFullTerminalCompose(
     field.value = composeDraft();
     sizeField(field);
     publish();
-    if (transition({ type: "compositionend" }) === "submit") {
-      deferSubmitUntilCompositionSettles();
-    }
+    transition({ type: "compositionend" });
   };
 
   const onBeforeInput = (event: InputEvent): void => {
@@ -377,7 +356,7 @@ export function bindFullTerminalCompose(
       type: "keydown",
       enter: event.key === "Enter",
       shift: event.shiftKey,
-      isComposing: event.isComposing,
+      isComposing: event.isComposing || event.keyCode === 229,
     });
     if (action === "pass" || action === "defer") return;
     event.preventDefault();
@@ -388,7 +367,7 @@ export function bindFullTerminalCompose(
   };
   const onSubmit = (event: Event): void => {
     event.preventDefault();
-    if (!alive || deferredSubmitQueued || composeIME()) return;
+    if (!alive || composeIME()) return;
     if (transition({ type: "submit" }) === "submit") submit();
   };
 
@@ -413,7 +392,6 @@ export function bindFullTerminalCompose(
   form.addEventListener("submit", onSubmit);
   sendButton?.addEventListener("pointerdown", preventComposeBlurUnlessIME);
   const interruptPending = () => {
-    deferredSubmitQueued = false;
     transition({ type: "keyup", enter: true });
   };
   const stopWatching = subscribeComposeConnection(interruptPending);
@@ -428,7 +406,6 @@ export function bindFullTerminalCompose(
     alive = false;
     stopWatching();
     stopBridgeWatch();
-    deferredSubmitQueued = false;
     if (blurTimer !== null) window.clearTimeout(blurTimer);
     blurTimer = null;
     padComposeSubmitters.delete(form);

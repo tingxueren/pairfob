@@ -1,7 +1,7 @@
 import { setOperationBusy, operationBusy } from "../../operations/capabilities-store";
 import { setTraceNote } from "../chat/trace-store";
-import { recoveryOwner } from "../recovery/owner";
-import { composeDraft, composeIME, composeLive, setComposeDraft } from "../compose-store";
+import { displayedOwner } from "../recovery/owner";
+import { composeDraft, composeIME, setComposeDraft, setComposeLive } from "../compose-store";
 import { currentDaemonId, currentHerdSession, liveSession } from "../../computers/catalog-store";
 import { phase } from "../../connection/connection-store";
 import { currentScreen, setScreen } from "../../../app/navigation-store";
@@ -33,6 +33,8 @@ import {
   readStoredDraft,
   releasePromptLock as releaseStoredLock,
   storedDraftIsParked,
+  storedOwnerChanged,
+  keepPromptForReview,
   unstickPromptBusy,
   writeStoredDraft,
 } from "./state-drafts";
@@ -41,6 +43,7 @@ import { nextTransition, queuedKind, transitionFor } from "../../../app/transiti
 import type { Screen } from "../../../app/navigation-store";
 
 export type PromptRequestOwner = {
+  identity?: string;
   session: object;
   viewIncarnation: number;
   lockId: number;
@@ -68,7 +71,7 @@ export function currentComposeDraftScope(): ComposeDraftScope | null {
 
 function markOwner(scope: ComposeDraftScope): string | undefined {
   if (scope.daemonId !== currentDaemonId() || scope.herdSession !== currentHerdSession()) return;
-  return recoveryOwner(scope.paneId)?.identity;
+  return displayedOwner(scope.paneId)?.identity;
 }
 
 export function captureComposeDraft(): void {
@@ -76,6 +79,7 @@ export function captureComposeDraft(): void {
   if (!scope) return;
   const draft = composeDraft();
   const stored = readStoredDraft(scope);
+  if (!draft && storedOwnerChanged(scope, markOwner(scope))) return;
   if (draft === stored.text) {
     writeStoredDraft(scope, { text: draft });
     clearParkedDraft(scope);
@@ -89,7 +93,7 @@ export function captureComposeDraft(): void {
     text: draft,
     error: "",
     revision: nextDraftRevision(),
-  }, draft && !composeIME() && (scope.mode === "agent" || !composeLive()) ? markOwner(scope) : undefined);
+  }, draft ? markOwner(scope) : undefined);
   clearParkedDraft(scope);
 }
 
@@ -104,6 +108,7 @@ export function captureComposeDraft(): void {
 export function appendPaneDraft(paneId: string, mode: ComposeInputMode, text: string, ownLine = true): boolean {
   if (!paneId || !text) return false;
   const scope: ComposeDraftScope = { daemonId: currentDaemonId(), herdSession: currentHerdSession(), paneId, mode };
+  if (storedOwnerChanged(scope, markOwner(scope))) return false;
   const waiting = readStoredDraft(scope).text;
   const lead = !waiting ? "" : ownLine ? (waiting.endsWith("\n") ? "" : "\n") : /\s$/u.test(waiting) ? "" : " ";
   const fitted = fitOperationPrompt(`${waiting}${lead}${text}`);
@@ -118,11 +123,16 @@ export function applyComposeDraft(): void {
     setComposeDraft("");
     return;
   }
+  if (storedOwnerChanged(scope, markOwner(scope))) {
+    setComposeDraft("");
+    return;
+  }
   const entry = readStoredDraft(scope);
   // Retire the observed park BEFORE the publication below. A callback that
   // runs during it can park a newer same-scope transfer; that newer park owns
   // a fresh mark, which this older apply must never clear afterwards.
   if (storedDraftIsParked(scope)) clearParkedDraft(scope);
+  if (entry.text && scope.mode === "guided") setComposeLive(false);
   setComposeDraft(entry.text);
   if (scope.mode === "agent" && entry.error) setTraceNote(entry.error);
 }
@@ -198,20 +208,32 @@ function beginPromptAttempt(scope: ComposeDraftScope): number {
   return revision;
 }
 
-export function recoverComposeDraft(scope: ComposeDraftScope, text: string, revision: number): boolean {
+export function reserveGuidedDraft(text: string, clear: () => void, restored: () => void): () => void {
+  const scope = currentComposeDraftScope();
+  if (!scope || scope.mode !== "guided" || !text || composeDraft() !== text) return () => {};
+  const identity = markOwner(scope);
+  const revision = beginPromptAttempt(scope);
+  const current = currentComposeDraftScope();
+  if (composeDraft() === text && current && sameComposeDraftScope(current, scope) && identity === markOwner(scope)) clear();
+  return () => {
+    if (recoverComposeDraft(scope, text, revision, identity)) restored();
+  };
+}
+
+export function recoverComposeDraft(scope: ComposeDraftScope, text: string, revision: number, identity = markOwner(scope)): boolean {
   const fitted = fitOperationPrompt(text).text;
   if (!fitted) return false;
   const stored = readStoredDraft(scope);
   if (stored.revision !== revision) return false;
   const current = currentComposeDraftScope();
-  if (current && sameComposeDraftScope(current, scope)) {
+  if (current && sameComposeDraftScope(current, scope) && (!identity || identity === markOwner(scope))) {
     if (composeIME() || composeDraft().trim()) return false;
     setComposeDraft(fitted);
-    writeStoredDraft(scope, { text: fitted, revision });
+    writeStoredDraft(scope, { text: fitted, revision }, identity);
     return true;
   }
   if (stored.text.trim()) return false;
-  writeStoredDraft(scope, { text: fitted, revision });
+  writeStoredDraft(scope, { text: fitted, revision }, identity);
   return false;
 }
 
@@ -236,8 +258,10 @@ export function capturePromptRequest(session: object, paneId: string, text: stri
   const noticeScope = captureNoticeScope();
   const mode = currentComposeInputMode() ?? "agent";
   const draftScope = composeDraftScopeFromNotice({ ...noticeScope, paneId }, mode);
+  const identity = markOwner(draftScope);
   const revision = beginPromptAttempt(draftScope);
   return {
+    identity,
     session,
     viewIncarnation: storedViewIncarnation(),
     lockId,
@@ -281,11 +305,12 @@ export function settlePromptFailure(owner: PromptRequestOwner, error: unknown): 
   restoredVisible: boolean;
 } {
   const unknownOutcome = error instanceof ProtocolError && error.code === "unknown_outcome";
+  if (unknownOutcome && owner.identity) keepPromptForReview(owner.identity, owner.text);
   const message = messageOf(error);
   captureNewerVisibleDraft(owner);
   if (!ownsStoredAttempt(owner)) return { unknownOutcome, message, restoredVisible: false };
-  writeStoredDraft(owner.draftScope, { error: message, revision: owner.revision });
-  const restoredVisible = !unknownOutcome && recoverComposeDraft(owner.draftScope, owner.text, owner.revision);
+  writeStoredDraft(owner.draftScope, { error: message, revision: owner.revision }, owner.identity);
+  const restoredVisible = !unknownOutcome && recoverComposeDraft(owner.draftScope, owner.text, owner.revision, owner.identity);
   return { unknownOutcome, message, restoredVisible };
 }
 

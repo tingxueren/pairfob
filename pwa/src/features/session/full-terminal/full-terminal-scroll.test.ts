@@ -286,6 +286,34 @@ describe("complete-terminal remote scroll", () => {
     host.remove();
   });
 
+  test("a short drag starts early, stays stable near a boundary and reverses within a row", () => {
+    const host = document.createElement("div");
+    const calls: number[] = [];
+    const stop = bindHostScroll(host, (direction, lines) => calls.push(direction === "up" ? -lines : lines),
+      () => undefined, { linePx: () => 20 });
+    host.dispatchEvent(touchEvent("touchstart", [touchPoint(1, 40, 100, host)]));
+    for (const distance of [6, 13, 11, 19, 39, 59, 39, 19, 0]) {
+      host.dispatchEvent(touchEvent("touchmove", [touchPoint(1, 40, 100 + distance, host)]));
+      if (distance === 6) expect(calls).toEqual([]);
+      if (distance === 11) expect(calls).toEqual([-1]);
+    }
+    expect(calls).toEqual([-1, -1, -1, 1, 1, 1]);
+    stop();
+  });
+
+  test("a release beyond tap slop never clicks even when the last move was coalesced", () => {
+    const host = document.createElement("div");
+    const calls: string[] = [];
+    host.addEventListener("mousedown", () => calls.push("click"));
+    const stop = bindHostScroll(host, () => calls.push("scroll"), () => undefined);
+    host.dispatchEvent(pointer("pointerdown", 40, 100, "pen"));
+    host.dispatchEvent(pointer("pointerup", 40, 110, "pen"));
+    host.dispatchEvent(touchEvent("touchstart", [touchPoint(1, 40, 100, host)]));
+    host.dispatchEvent(touchEvent("touchend", [], [touchPoint(1, 40, 110, host)]));
+    expect(calls).toEqual([]);
+    stop();
+  });
+
   test("a wheel notch keeps its own travel however tall a row is", () => {
     const host = document.createElement("div");
     document.body.append(host);
@@ -474,6 +502,9 @@ describe("complete-terminal remote scroll", () => {
     expect(view.calls).toEqual([]);
     view.wheel({ deltaY: SCROLL_LINE_PX / 2 });
     expect(view.calls).toEqual([{ direction: "down", lines: 1, source: "wheel" }]);
+    view.wheel({ deltaY: SCROLL_LINE_PX / 2 });
+    view.wheel({ deltaY: -SCROLL_LINE_PX });
+    expect(view.calls.at(-1)).toEqual({ direction: "up", lines: 1, source: "wheel" });
     expect(view.seen).toEqual([]);
     view.done();
   });

@@ -19,11 +19,33 @@
     await press(field);
     await settle();
     if (scene === "chat") assert(await button.getAttribute("data-send-kind") === "stop", "fixture needs a working agent");
+    await field.evaluate(field => {
+      window.qa.clearCalls();
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles:true }));
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles:true, data:'' }));
+      field.value = '模拟听写';
+      field.dispatchEvent(new InputEvent('input', { bubbles:true, inputType:'insertReplacementText', data:field.value }));
+    });
+    await settle();
+    assert(!(await calls()).length && await field.inputValue() === '模拟听写', scene + ' submitted replacement text');
+    await field.fill('');
+    await field.evaluate(field => {
+      field.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+      field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', keyCode:229, isComposing:true, bubbles:true}));
+      field.value = '候选';
+      field.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true, data:field.value}));
+      field.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:field.value}));
+      field.dispatchEvent(new KeyboardEvent('keyup', {key:'Enter', bubbles:true}));
+    });
+    await settle();
+    assert(!(await calls()).length && await field.inputValue() === '候选', scene + ' sent candidate Enter');
+    await field.fill('');
     await field.evaluate(f => {
       window.qa.clearCalls();
       f.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
       f.value = "ni";
       f.dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", isComposing: false, bubbles: true }));
+      f.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", code: "Enter", isComposing: true, bubbles: true, cancelable: true}));
     });
     await settle();
     assert(await button.isDisabled() && await button.getAttribute("data-send-kind") === "send", scene + " unguarded action");
@@ -46,6 +68,13 @@
     });
     await settle();
     assert(!(await calls()).length && await button.isEnabled(), scene + " replayed an old press or kept the IME locked");
+    await field.evaluate(field => {
+      field.value += "\n粘贴";
+      field.dispatchEvent(new InputEvent("input", {inputType: "insertFromPaste", data: "\n粘贴", bubbles: true}));
+    });
+    await settle();
+    assert(!(await calls()).length && await field.inputValue() === "你！\n粘贴", scene + " submitted a multiline paste");
+    await field.fill("你！");
     await press(button);
     const count = scene === "chat" ? 1 : 2;
     await page.waitForFunction(n => window.qa.calls.filter(c =>

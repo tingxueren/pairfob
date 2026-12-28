@@ -6,6 +6,7 @@ export const GUIDED_SCROLL_IDLE_MS = 1_500;
 type ScrollSession = Pick<LiveSession, "terminalOpen" | "terminalScroll" | "terminalClose">;
 
 export type GuidedScrollTarget = {
+  current?: () => boolean;
   session: ScrollSession;
   paneId: string;
   cols: number;
@@ -74,6 +75,10 @@ export class GuidedScrollController {
       const count = Number.isFinite(lines) ? Math.min(160, Math.max(1, Math.round(lines))) : 1;
       const request = bridge.tail.then(async () => {
         if (this.active !== bridge) return;
+        if (target.current && !target.current()) {
+          this.dropBridge(bridge, true);
+          return;
+        }
         const sequence = bridge.nextSequence;
         const sent = bridge.session.terminalScroll(bridge.terminalId, sequence, direction, count, "wheel");
         written();
@@ -123,12 +128,12 @@ export class GuidedScrollController {
   }
 
   private async ensureBridge(target: GuidedScrollTarget): Promise<ActiveBridge | null> {
-    if (this.active?.session === target.session && this.active.paneId === target.paneId) return this.active;
+    if (this.active?.session === target.session && this.active.paneId === target.paneId && this.active.current?.() !== false) return this.active;
     if (this.opening?.session === target.session && this.opening.paneId === target.paneId) return this.opening.promise;
     this.reset(true);
     const version = ++this.version;
     const promise = target.session.terminalOpen(target.paneId, target.cols, target.rows, false).then(async (opened) => {
-      if (version !== this.version) {
+      if (version !== this.version || target.current?.() === false) {
         await target.session.terminalClose(opened.terminalId).catch(() => undefined);
         return null;
       }

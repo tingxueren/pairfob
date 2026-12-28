@@ -225,6 +225,34 @@ test("unmount cancels active arrow repeat and detached native key listeners", as
   expect(up.classList.contains("is-pressed")).toBeFalse();
 });
 
+test("an old guided receipt after replacement leaves only a review copy for the sender", async () => {
+  const { setCredential } = await import("../../computers/catalog-store");
+  const { applyComposeDraft, resetComposeDrafts } = await import("../drafts/compose-drafts");
+  const { displayedOwner } = await import("../recovery/owner");
+  const { reviewPrompt } = await import("../drafts/state-drafts");
+  const ack = deferred<unknown>(undefined);
+  const sent: string[] = [];
+  const replace = (instance: string) => applySnapshot({ panes: [{ pane_id: "p1", workspace_id: "w1", terminal_id: "t1",
+    agent: "codex", history_available: true, agent_instance_id: instance }] });
+  setCredential({ daemonId: "fixture", deviceId: "device" } as NonNullable<Parameters<typeof setCredential>[0]>);
+  attachLiveSession(live({ paneRead: async () => ({ text: "ready", hash: "1".repeat(64) }),
+    sendText: (_id: string, text: string) => { sent.push(text); return ack.promise; } }));
+  replace("first");
+  setComposeDraft("verify outcome");
+  paint();
+  try {
+    dispatch(field().form!, "submit");
+    await act(async () => { await wait(5); });
+    expect(sent).toEqual(["verify outcome"]);
+    act(() => { replace("second"); });
+    await act(async () => { ack.reject(new ProtocolError("unknown_outcome")); await wait(10); });
+    expect(reviewPrompt("guided:" + displayedOwner("p1")!.identity)).toBeNull();
+    act(() => { replace("first"); applyComposeDraft(); });
+    expect(composeDraft()).toBe("");
+    expect(reviewPrompt("guided:" + displayedOwner("p1")!.identity)?.text).toBe("verify outcome");
+  } finally { act(() => { setCredential(null); resetComposeDrafts(); }); }
+});
+
 test("guarded form prevents duplicate submission and does not replay unknown outcome", async () => {
   const ack = deferred<unknown>(undefined);
   const sent: string[] = [];

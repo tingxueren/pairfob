@@ -136,7 +136,7 @@ export function fitFullTerminal(args: {
   });
   terminal.options.fontSize = font;
   try {
-    fitAddon.fit();
+    if (!drawn || !args.remoteGrid) fitAddon.fit();
   } catch {
     /* probe paint size */
   }
@@ -156,7 +156,7 @@ export function fitFullTerminal(args: {
   terminal.options.lineHeight = pitchLineHeight(font, glyphHeight, dpr, rowsGuess);
   terminal.options.letterSpacing = 0;
   try {
-    fitAddon.fit();
+    if (!drawn || !args.remoteGrid) fitAddon.fit();
   } catch {
     // A hidden page can briefly report a zero-sized host. The next observer
     // callback or pageshow will fit again.

@@ -188,6 +188,9 @@ export const zh = {
   "home.settings": "设置",
   "inbox.title": "所有电脑 · 需要你",
   "inbox.pending": "{n} 台待刷新",
+  "inbox.reason": "等待确认或输入",
+  "inbox.next": "下一个待办",
+  "inbox.return": "返回待办列表",
   "draft.inGroup": "此分组有草稿",
   "inbox.waiting": "{n} 等你",
   "inbox.finished": "{n} 完成",
@@ -584,6 +587,7 @@ export const zh = {
   "term.readingScreen": "正在读取电脑上的屏幕",
   "term.waitingComputer": "电脑暂时联系不上，恢复后自动继续",
   "term.newOutput": "新输出",
+  "term.clipped": "更早内容已移出 · 回到底部",
   "term.jumpLines": "{n} 行新输出",
 
   "chrome.backList": "返回会话列表",

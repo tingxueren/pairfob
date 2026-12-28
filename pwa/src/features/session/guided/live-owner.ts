@@ -1,9 +1,11 @@
-import { currentDaemonId, liveSession } from "../../computers/catalog-store";
+import { currentDaemonId, currentHerdSession, liveSession } from "../../computers/catalog-store";
+import { displayedOwner } from "../recovery/owner";
+import { paneOwnerKey } from "../pane-owner";
 import { type ComposeDraftScope, type ComposeInputMode } from "../../../lib/compose-draft-scope";
 import { fitOperationPrompt } from "../../../lib/operations";
 import { type LiveSession } from "../../../lib/protocol/client";
 import { currentViewIncarnation } from "../drafts/compose-drafts";
-import { nextDraftRevision, parkStoredDraft, readStoredDraft, writeStoredDraft } from "../drafts/state-drafts";
+import { nextDraftRevision, parkStoredDraft, readStoredDraft, storedDraftIsParked, storedOwnerChanged, writeStoredDraft } from "../drafts/state-drafts";
 import { composeDraftMode } from "../model";
 import { isAgentChat, isFullTerminal, openPaneId } from "../session-store";
 
@@ -15,6 +17,9 @@ import { isAgentChat, isFullTerminal, openPaneId } from "../session-store";
  * instead of enqueueing the retired field's text into the replacement.
  */
 export type LiveComposeOwner = {
+  herdSession: string | null;
+  identity?: string;
+  target: string;
   session: LiveSession | null;
   paneId: string;
   incarnation: number;
@@ -25,6 +30,7 @@ export type LiveComposeOwner = {
 export function liveOwnerMoved(owner: LiveComposeOwner): boolean {
   return (
     liveSession() !== owner.session
+    || currentHerdSession() !== owner.herdSession || paneOwnerKey(owner.paneId) !== owner.target
     || openPaneId() !== owner.paneId
     || currentViewIncarnation() !== owner.incarnation
   );
@@ -43,12 +49,15 @@ export function parkLiveComposeText(text: string, owner: LiveComposeOwner): void
   if (!fitted) return;
   const scope: ComposeDraftScope = {
     daemonId: owner.daemonId,
+    herdSession: owner.herdSession,
     paneId: owner.paneId,
     mode: owner.mode,
   };
-  const merged = fitOperationPrompt(fitted + readStoredDraft(scope).text).text;
+  if (storedOwnerChanged(scope, owner.identity)) return;
+  const prior = readStoredDraft(scope).text;
+  const merged = fitOperationPrompt(storedDraftIsParked(scope) ? prior + fitted : fitted + prior).text;
   if (!merged) return;
-  writeStoredDraft(scope, { text: merged, revision: nextDraftRevision() });
+  writeStoredDraft(scope, { text: merged, revision: nextDraftRevision() }, owner.identity);
   parkStoredDraft(scope);
 }
 
@@ -56,6 +65,9 @@ export function parkLiveComposeText(text: string, owner: LiveComposeOwner): void
 export function liveComposeOwner(): LiveComposeOwner {
   return {
     session: liveSession(),
+    herdSession: currentHerdSession(),
+    identity: displayedOwner(openPaneId())?.identity,
+    target: paneOwnerKey(openPaneId()),
     paneId: openPaneId(),
     incarnation: currentViewIncarnation(),
     daemonId: currentDaemonId(),

@@ -61,3 +61,22 @@
 .computer-inbox .menu-choice { min-height: 48px; }
 .computer-inbox .menu-choice:disabled { opacity: 1; cursor: default; color: var(--muted); }
 .computer-inbox .menu-choice-detail { overflow-wrap: anywhere; }
+
+.inbox-first {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  font: 500 var(--text-caption) var(--font);
+  > span:nth-last-child(2) { flex: 1; min-width: 0; }
+  strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  strong + span { color: var(--muted); overflow-wrap: anywhere; }
+}

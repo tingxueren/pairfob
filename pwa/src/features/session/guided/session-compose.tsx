@@ -13,6 +13,7 @@ import {
   subscribeComposeView,
 } from "./compose";
 import { useDraftRecovery } from "../recovery/draft-recovery";
+import { DeliveryReview } from "../drafts/delivery-review";
 import { AttachButton } from "../attachments/attach-button";
 import { phoneEnterKeyHint } from "../compose-keys";
 import { useDeskPointer, useKeyboardHintsInPlace } from "../desk-pointer";
@@ -106,7 +107,7 @@ export function SessionCompose({ includeBack, phone = includeBack }: SessionComp
   useLayoutEffect(() => () => { resetSendGate(); cancelStop(); }, [paneId]);
 
   const recovery = useDraftRecovery("guided", inputRef, fitRestoredField);
-  return <>{recovery}<form
+  return <><DeliveryReview guided />{recovery}<form
     className={`dock-form${live ? " live" : ""}${pending ? " live-pending" : ""}`}
     onSubmit={(event) => {
       event.preventDefault();

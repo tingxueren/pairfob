@@ -5,29 +5,118 @@ import { appRoot } from "../../../app/dom-root";
 import { renderReact, unmountReact } from "../../../../test-support/react-harness";
 import { setLang, t } from "../../../lib/i18n";
 import { ProtocolError } from "../../../lib/protocol/errors";
-import type { LiveSession } from "../../../lib/protocol/client";
-import { attachLiveSession } from "../../computers/catalog-store";
+import type { LiveSession, PairResult } from "../../../lib/protocol/client";
+import { attachLiveSession, liveSession, setCredential } from "../../computers/catalog-store";
+import { setNetworkOnline, setPhase } from "../../connection/connection-store";
+import { applyRuntimeIdentity } from "../../connection/runtime-store";
+import { applySnapshot, resetDashboard } from "../../dashboard/catalog-store";
+import { noteFreshCatalog, retireCatalogProof } from "../recovery/owner";
 import { selectPane } from "../session-store";
 import { NeedsYouCard } from "./needs-you";
 import { GROK_QUESTION_SCREEN, PI_SELECTOR_SCREEN } from "../../../lib/terminal-dialog.fixtures";
 
 const SCREEN = "  Would you like to run the following command?\n\n  $ rm -rf dist\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again (a)\n  3. No (esc)\n";
 const HASH = "a".repeat(64);
+let instanceId = 0;
+function snapshot(instance: string, status = "blocked") {
+  applySnapshot({ panes: [{ pane_id: "p1", workspace_id: "w1", terminal_id: "t1", agent: "codex",
+    agent_status: status, agent_instance_id: instance, history_available: true }] });
+  noteFreshCatalog(liveSession()!);
+}
 
 type Sent = { keys: string[]; extra: unknown };
 function session(sendKeys: (keys: string[], extra: unknown) => Promise<unknown>, screen = SCREEN) {
   const reads: number[] = [];
   attachLiveSession({
+    isConnected: () => true,
     paneRead: async (_pane: string, lines: number) => { reads.push(lines); return { text: screen, hash: HASH }; },
     sendKeys: (_pane: string, keys: string[], extra: unknown) => sendKeys(keys, extra),
   } as unknown as LiveSession);
+  snapshot(String(++instanceId));
   return reads;
 }
 const drain = () => act(async () => { for (let tick = 0; tick < 4; tick += 1) await Promise.resolve(); });
 const button = (label: string) => [...appRoot().querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.includes(label))!;
 
-beforeEach(async () => { await resetTestDOM(); setLang("zh"); selectPane("p1"); });
-afterEach(() => { jest.useRealTimers(); act(unmountReact); attachLiveSession(null); selectPane(""); });
+beforeEach(async () => {
+  await resetTestDOM(); setLang("zh"); selectPane("p1");
+  setCredential({ daemonId: "test", deviceId: "device", fp: "test" } as PairResult);
+  setNetworkOnline(true); setPhase("live");
+  applyRuntimeIdentity({ runtimeKind: "herdr", herdHost: "test" });
+});
+afterEach(() => {
+  jest.useRealTimers(); act(unmountReact); attachLiveSession(null); selectPane("");
+  retireCatalogProof(); resetDashboard(); setCredential(null); setNetworkOnline(true);
+});
+
+test("a double tap and lost acknowledgement cannot unlock the same approval", async () => {
+  let sends = 0;
+  session(async () => { sends++; throw new ProtocolError("unknown_outcome", "lost"); });
+  act(() => renderReact(<NeedsYouCard ask={null} />));
+  await drain();
+  act(() => button("Yes, proceed").click());
+  const send = button(t("needs.send"));
+  act(() => { send.click(); send.click(); });
+  await drain();
+  expect(sends).toBe(1);
+  expect(appRoot().querySelector<HTMLFieldSetElement>(".needs-dialog")?.disabled).toBeTrue();
+});
+
+test("a terminal-only instance cannot authorize the identical screen without a foreground binding", async () => {
+  let sent = 0;
+  session(async () => { sent++; });
+  act(() => renderReact(<NeedsYouCard ask={null} onTerminal={() => {}} />));
+  await drain();
+  act(() => button("Yes, proceed").click());
+  const old = button(t("needs.send"));
+  act(() => {
+    applySnapshot({ panes: [{ pane_id: "p1", workspace_id: "w1", terminal_id: "t1", agent: "codex",
+      agent_status: "blocked", agent_instance_id: String(instanceId), history_available: false }] });
+    old.click();
+  });
+  await drain();
+  expect(sent).toBe(0);
+  expect(appRoot().querySelector(".needs-send")).toBeNull();
+  expect(appRoot().querySelector(".needs-go")).toBeTruthy();
+});
+
+test("a clipped command is read-only even if the last rows contain a numbered choice and hash", async () => {
+  session(async () => { throw Error("no submission expected"); });
+  liveSession()!.paneRead = async () => ({ text: SCREEN, hash: HASH, truncated: true });
+  act(() => renderReact(<NeedsYouCard ask={null} />));
+  await drain();
+  expect(appRoot().querySelector<HTMLFieldSetElement>(".needs-dialog")?.disabled).toBeTrue();
+  expect(button(t("needs.send")).disabled).toBeTrue();
+});
+
+for (const fault of ["offline", "unverified", "replacement"]) {
+  test(`approval cannot cross ${fault} even before a repaint`, async () => {
+    let sends = 0;
+    session(async () => { sends++; });
+    act(() => renderReact(<NeedsYouCard ask={null} />));
+    await drain();
+    act(() => button("Yes, proceed").click());
+    const send = button(t("needs.send"));
+    act(() => {
+      if (fault === "offline") setNetworkOnline(false);
+      else if (fault === "unverified") retireCatalogProof();
+      else snapshot("second");
+      send.click();
+    });
+    await drain();
+    expect(sends).toBe(0);
+    expect(appRoot().querySelector(".needs-option.is-chosen")).toBeNull();
+  });
+}
+
+test("the guarded object and wrapped permission scope are visible without a transcript", async () => {
+  const raw = "first argument\n" + "long object\n".repeat(32) + SCREEN.replace("again (a)", "again (a)\n     /fixture/scope");
+  session(async () => ({}), raw);
+  act(() => renderReact(<NeedsYouCard ask={null} />));
+  await drain();
+  expect(appRoot().querySelector(".needs-screen")?.textContent).toBe(raw);
+  expect(appRoot().querySelectorAll(".needs-option")[1].textContent).toContain("/fixture/scope");
+});
 
 test("a numbered prompt is answered with the guarded keys for the chosen option", async () => {
   const sent: Sent[] = [];
@@ -37,7 +126,7 @@ test("a numbered prompt is answered with the guarded keys for the chosen option"
   await drain();
   expect(reads).toEqual([80]);
   expect(appRoot().querySelector(".needs-question")?.textContent).toBe("$ rm -rf dist");
-  expect(appRoot().querySelector(".needs-screen")?.textContent).toBe("Would you like to run the following command?");
+  expect(appRoot().querySelector(".needs-screen")?.textContent).toBe(SCREEN);
   expect(button(t("needs.send")).disabled).toBeTrue();
   act(() => button("Yes, and don't ask again").click());
   await act(async () => { button(t("needs.send")).click(); await Promise.resolve(); });
@@ -100,6 +189,32 @@ test("a prompt that is not a list shows the screen excerpt and only the terminal
   expect(exits).toBe(1);
 });
 
+test("only a verified end of the block allows the same Core approval again", async () => {
+  let count = 0;
+  session(async () => { count++; return {}; });
+  const instance = String(instanceId);
+  const mount = () => act(() => renderReact(<NeedsYouCard ask={null} />));
+  mount();
+  await drain();
+  act(() => button("Yes, proceed").click());
+  act(() => button(t("needs.send")).click());
+  await drain();
+  act(unmountReact);
+  snapshot(instance);
+  mount();
+  await drain();
+  expect(appRoot().querySelector<HTMLFieldSetElement>(".needs-dialog")?.disabled).toBeTrue();
+  act(unmountReact);
+  snapshot(instance, "working");
+  snapshot(instance);
+  mount();
+  await drain();
+  act(() => button("Yes, proceed").click());
+  act(() => button(t("needs.send")).click());
+  await drain();
+  expect(count).toBe(2);
+});
+
 test("after an answer the same screen stays locked; a new prompt opens again", async () => {
   // The card re-reads the screen at 1500ms and 4000ms after the answer, and
   // the note's line shuts over one motion window. Drive those timers directly.
@@ -112,9 +227,11 @@ test("after an answer the same screen stays locked; a new prompt opens again", a
   let hash = HASH;
   let sends = 0;
   attachLiveSession({
+    isConnected: () => true,
     paneRead: async () => ({ text: screen, hash }),
     sendKeys: async () => { sends += 1; return { ok: true }; },
   } as unknown as LiveSession);
+  snapshot(String(++instanceId));
   act(() => renderReact(<NeedsYouCard ask={null} />));
   await drain();
   act(() => button("Yes, proceed").click());
@@ -137,7 +254,7 @@ test("the screen's own prompt leads even when the transcript has a pending tool"
   session(async () => ({ ok: true }));
   act(() => renderReact(<NeedsYouCard ask={{ verb: t("needs.tool", { name: "Task" }), object: "Investigate build" }} />));
   await drain();
-  expect(appRoot().querySelector(".needs-screen")?.textContent).toBe("Would you like to run the following command?");
+  expect(appRoot().querySelector(".needs-screen")?.textContent).toBe(SCREEN);
   expect(appRoot().querySelector(".needs-question")?.textContent).toBe("$ rm -rf dist");
   expect(appRoot().querySelector(".needs-ask")).toBeNull();
 });

@@ -18,16 +18,17 @@ import { settleEcho } from "./echo";
 import { paneModel } from "./pane-model";
 import { discardEmptyPaneRow } from "./rowbar";
 import {
-  atBottom,
   displayedTermModel,
+  followingOutput,
   restoreTermScroll,
   sessionScroll,
   stickBottom,
   syncJump,
   termDragSelecting,
   termElement,
+  touchScrolling,
 } from "./term";
-import { markCaughtUp, noteSnapshot, unreadCount } from "./unread";
+import { markCaughtUp, markClipped, noteSnapshot, unreadCount } from "./unread";
 import { flushSync } from "react-dom";
 
 import { notifySessionUI } from "./ui-revision";
@@ -122,6 +123,23 @@ export function patchChromeTitle(): void {
   }
 }
 
+const pendingPatches = new WeakMap<HTMLElement, CommitBound>();
+
+function patchAfterPan(term: HTMLElement, bound: CommitBound): void {
+  if (pendingPatches.has(term)) return;
+  pendingPatches.set(term, bound);
+  const settle = () => {
+    if (pendingPatches.get(term) !== bound) return;
+    if (stillBound(bound, term) && touchScrolling(term)) {
+      window.setTimeout(settle, 50);
+      return;
+    }
+    pendingPatches.delete(term);
+    if (stillBound(bound, term)) patchSessionScreen();
+  };
+  window.setTimeout(settle, 150);
+}
+
 /** In-place buffer update that keeps scroll, selection and a typed draft. */
 export function patchSessionScreen(): SessionPatchOutcome {
   // A pending staged composition (session/pane/page/phase) has its own arriving
@@ -138,9 +156,14 @@ export function patchSessionScreen(): SessionPatchOutcome {
   if (bound === null || !frameOwnsCanonicalOwner()) return "missing";
   // Repainting rows would collapse an in-progress text selection.
   if (termSelect() || termDragSelecting()) return "patched";
-  const following = atBottom(term);
+  if (touchScrolling(term)) {
+    patchAfterPan(term, bound);
+    return "patched";
+  }
+  pendingPatches.delete(term);
+  const following = followingOutput(term);
   const left = term.scrollLeft;
-  const top = term.scrollTop;
+  let top = term.scrollTop;
   // Publish the live pane read before any snapshot-backed model or echo work.
   // A notified subscriber may synchronously commit a replacement (no hold), so
   // recheck the bound + node identity before reading the snapshot model.
@@ -154,7 +177,16 @@ export function patchSessionScreen(): SessionPatchOutcome {
   discardEmptyPaneRow(displayedTermModel(model));
   if (!stillBound(bound, term)) return "deferred";
   // Count new output before publishing unread, so the chip sees the same turn.
-  noteSnapshot(bound.paneId, model.texts, following);
+  const shift = noteSnapshot(bound.paneId, model.texts, following);
+  if (shift && !touchScrolling(term)) {
+    const first = term.querySelector<HTMLElement>('.term-line[data-row="0"]');
+    const retained = term.querySelector<HTMLElement>(`.term-line[data-row="${shift}"]`);
+    if (first && retained) {
+      const lost = retained.offsetTop - first.offsetTop;
+      if (lost > top) markClipped();
+      top = Math.max(0, top - lost);
+    }
+  }
   batch(() => {
     setPaneFollow(following);
     setPaneUnread(unreadCount() > 0);
@@ -170,7 +202,7 @@ export function patchSessionScreen(): SessionPatchOutcome {
   // The revision subscriber may have replaced the composition synchronously;
   // do not scroll/focus the old DOM on that arriving owner.
   if (!stillBound(bound, term)) return "deferred";
-  restoreTermScroll(term, { left, top, bottom: following });
+  if (!touchScrolling(term)) restoreTermScroll(term, { left, top, bottom: following });
   syncJump();
   return "patched";
 }

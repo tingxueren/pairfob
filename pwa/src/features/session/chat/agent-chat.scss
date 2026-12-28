@@ -562,6 +562,16 @@ html.page-zoomed .agent-stream { touch-action: pan-y pinch-zoom; }
 .agent-reply-copy .copy-ack-face { gap: 5px; }
 
 // Delivery status for the last prompt, on the stream's gutter above compose.
+.turn-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 4px 12px;
+
+  .btn { min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .turn-failure { color: var(--warn); }
+}
+
 .agent-progress {
   flex: none;
   margin: 0;
@@ -573,6 +583,13 @@ html.page-zoomed .agent-stream { touch-action: pan-y pinch-zoom; }
 
 .agent-progress.is-attention {
   color: var(--warn);
+}
+
+details.agent-progress {
+  max-height: 28dvh;
+  overflow: auto;
+  summary { cursor: pointer; padding-block: 10px; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 }
 
 .agent-compose-hint {

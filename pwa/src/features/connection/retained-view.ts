@@ -10,7 +10,7 @@
  * computers and sessions). A full page load starts with none.
  */
 import type { LiveSession, PairResult } from "../../lib/protocol/client";
-import { verifiedCatalogAt } from "../session/recovery/owner";
+import { requireFreshTarget, verifiedCatalogAt } from "../session/recovery/owner";
 import { COMPUTER_SESSION_LIMIT } from "../computers/session-pool";
 import { adoptReadingPlaces, readingPlaces, type ReadingPlace } from "../../lib/agent-trace-cache";
 import { computersStore, currentDaemonId, liveSession } from "../computers/catalog-store";
@@ -133,6 +133,7 @@ export function adoptRetainedView(view: RetainedView): boolean {
   if (!session || !owner || owner.daemonId !== view.daemonId ||
       owner.deviceId !== view.deviceId || owner.fp !== view.fingerprint ||
       (session.herdSession?.() ?? null) !== view.herdSession) return false;
+  requireFreshTarget(session);
   adoptReadingPlaces(view.reading);
   adoptDashboardProjection(view.dashboard);
   applyRuntimeIdentity(view.identity);

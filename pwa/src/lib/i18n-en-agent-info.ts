@@ -25,4 +25,6 @@ export const enAgentInfo: Record<keyof typeof zhAgentInfo, string> = {
   "promptProgress.blocked": "The agent needs your confirmation. Check the terminal prompt.",
   "promptProgress.stalled": "Submitted, but processing has not been observed. Check the terminal; do not resend.",
   "promptProgress.unknown": "Delivery is not confirmed. Syncing status; do not resend.",
+  "promptProgress.review": "Possibly delivered. Do not resend · Review original",
+  "promptProgress.dismiss": "Reviewed, remove original",
 };

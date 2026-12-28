@@ -36,7 +36,7 @@ test("a boxed Claude Code permission prompt yields its question, options and con
   expect(dialog.question).toBe("Do you want to proceed?");
   expect(dialog.options.map((option) => [option.number, option.label, option.selected])).toEqual([
     [1, "Yes", true],
-    [2, "Yes, and don't ask again for rm commands in", false],
+    [2, "Yes, and don't ask again for rm commands in /Users/me/repo", false],
     [3, "No, and tell Claude what to do differently (esc)", false],
   ]);
   expect(dialog.context).toContain("rm -rf pwa/dist && bun run build");
@@ -94,6 +94,7 @@ test("an option wrapped over several lines keeps the options below it and the ma
     " ❯ 3. No, and tell Claude what to do differently (esc)",
   ].join("\n");
   const dialog = parseTerminalDialog(screen)!;
+  expect(dialog.options[1].label).toContain("/Users/me/repo/pwa/dist and /Users/me/repo/pwa/node_modules");
   expect(dialog.options.map((option) => [option.number, option.selected])).toEqual([[1, false], [2, false], [3, true]]);
   expect(dialogKeys(dialog, 1)).toEqual(["up", "up", "enter"]);
 });
@@ -123,7 +124,7 @@ test("real Grok screens: radio options are answered by their digit", () => {
   expect(dialogKeys(dialog, 3)).toEqual(["3"]);
   // Narrow, the highlighted option's description wraps under its label and a scrollbar runs down the side.
   const narrow = parseTerminalDialog(GROK_NARROW_SCREEN)!;
-  expect(narrow.options.map((option) => option.label)).toEqual(["Red", "Green", "Blue"]);
+  expect(narrow.options.map((option) => option.label)).toEqual(["Red used for alerts, emphasis, and strong attention.", "Green", "Blue"]);
   expect(narrow.question).toBe("Which color?");
 });
 

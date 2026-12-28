@@ -1,6 +1,5 @@
 import { agentTitle, type DashboardAgentCard } from "../../../lib/dashboard";
 import { visibleListAgents, type ListPolicy } from "../../../lib/list-policy";
-import { paneHints } from "../../../lib/pane-hints";
 import { herdNeedsReader } from "./herd-view";
 
 /** The sheet carries only presentation and identity metadata. There is no
@@ -23,6 +22,7 @@ export type ComputerAttention = {
   verifiedAt: number;
   waiting: number;
   finished: number;
+  unverified?: number;
   targets: AttentionTarget[];
 };
 
@@ -38,9 +38,9 @@ function collect(source: AttentionSource, policy: ListPolicy, targets?: Attentio
   const { agents, ...computer } = source;
   let waiting = 0;
   let finished = 0;
+  let unverified = 0;
   if (computer.verifiedAt > 0) {
     const visible = visibleListAgents(agents, policy);
-    let hints: Map<string, string> | undefined;
     const seen = new Set<string>();
     const repeated = new Set<string>();
     for (const row of agents) {
@@ -50,23 +50,28 @@ function collect(source: AttentionSource, policy: ListPolicy, targets?: Attentio
     for (const row of visible) {
       const kind = herdNeedsReader(row);
       if (!kind || row.launchPending || !row.paneId || repeated.has(row.paneId)) continue;
+      if (!row.terminalId?.trim() || !row.workspaceId) {
+        unverified++;
+        continue;
+      }
       if (kind === "blocked") waiting++;
       else finished++;
       if (!targets) continue;
-      hints ??= paneHints(visible);
-      const title = agentTitle(row, "flat");
-      const place = [...new Set([hints.get(row.paneId), row.workspaceLabel].filter(Boolean))].join(" · ");
+      const label = agentTitle(row, "flat");
+      const named = label === row.paneLabel?.trim() || label === row.tabLabel?.trim();
+      const title = named && !/[\\/`|$<>]|(?:^|\s)--?\w|[\r\n]/.test(label) ? label : row.agent;
+      const place = row.workspaceLabel.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
       // An address alone can be reused. Bind the occupant and the particular
       // request or completion as well. A changed ticket stays on the list.
-      const proof = row.terminalId?.trim() && row.workspaceId ? JSON.stringify([
+      const proof = JSON.stringify([
         row.workspaceId, row.tabId ?? null, row.terminalId, row.runtimeSession ?? null, row.agent,
-        row.agentInstanceId ?? null, row.agentInstanceId ? null : title,
+        row.agentInstanceId ?? null, row.agentInstanceId ? null : label,
         kind, row.completionId ?? null, row.stateChangeSeq ?? null,
-      ]) : null;
+      ]);
       targets.push({ paneId: row.paneId, title, place, agent: row.agent, kind, proof });
     }
   }
-  return { ...computer, waiting, finished };
+  return { ...computer, waiting, finished, unverified };
 }
 
 export function summaryForComputer(source: AttentionSource, policy: ListPolicy): ComputerSummary {

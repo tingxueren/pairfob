@@ -2,7 +2,7 @@ import { isTurnHead } from "../../../lib/agent-trace-view";
 import { isTraceMarker, type AgentTraceItem } from "../../../lib/operations";
 
 export function sameTracePosition(before: AgentTraceItem, after: AgentTraceItem): boolean {
-  if (before.type !== after.type || (before.at !== undefined && after.at !== undefined && before.at !== after.at)) return false;
+  if (before.type !== after.type || before.at !== after.at) return false;
   if (before.type === "tool" && after.type === "tool") {
     return before.name === after.name && before.input === after.input && before.text === after.text
       && before.detailRef === after.detailRef;
@@ -40,6 +40,9 @@ export function retainedTracePrefix(before: readonly AgentTraceItem[], after: re
           || previous.type === "tool" && (previous.name || previous.input || previous.detailRef))) meaningful = true;
       }
       if (!matched || !((length + Number(context) >= 2 && meaningful) || heads >= 2)) continue;
+      if (!context && start > 0 && before.slice(0, start).some((item, index) =>
+        sameTracePosition(item, after[pageStart]) && before.slice(index, index + length)
+          .every((candidate, offset) => sameTracePosition(candidate, after[pageStart + offset])))) return [];
       if (found !== -1 && found !== start) return [];
       found = start;
     }

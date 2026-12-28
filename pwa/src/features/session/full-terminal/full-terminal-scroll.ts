@@ -3,7 +3,8 @@ import { tapAsMouse } from "./full-terminal-input";
 
 /** Pixels of wheel travel that map to one remote TUI line. A notch is not finger travel. */
 export const SCROLL_LINE_PX = 36;
-const ENGAGE_PX = 12;
+const ENGAGE_PX = 8;
+const PAN_LINE_THRESHOLD = 0.6;
 /** A wheel that reports lines instead of pixels pans this far per line. */
 const WHEEL_LINE_PX = 32;
 const REPEAT_DELAY_MS = 380;
@@ -20,6 +21,7 @@ export type RemoteScroll = (
 ) => void;
 
 export type HostScrollOptions = {
+  scrollOwner?: () => string;
   /** When false, touch starts are not canceled before a pan is captured. */
   grabTouch?: boolean;
   /** Active horizontal scroller for an explicit touch/pen pan. */
@@ -48,10 +50,6 @@ export function pageLineCount(viewportRows: number): number {
   return Math.max(1, Math.round(viewportRows) - 1);
 }
 
-/**
- * Forward pan and wheel to the live PTY. xterm scrollback stays empty so a
- * TUI's own mouse-wheel / pager logic is what actually moves the view.
- */
 export function bindHostScroll(
   host: HTMLElement,
   scroll: RemoteScroll,
@@ -67,6 +65,8 @@ export function bindHostScroll(
   let lastY = 0;
   let panRemainder = 0;
   let wheelRemainder = 0;
+  let wheelOwner: string | undefined;
+  let gestureOwner: string | undefined;
   let panLinePx = SCROLL_LINE_PX;
   let engaged = false;
   let horizontal = false;
@@ -92,6 +92,7 @@ export function bindHostScroll(
     canPanX: boolean,
   ) => {
     resetGesture();
+    gestureOwner = opts.scrollOwner?.();
     source = nextSource;
     if (nextSource === "pointer") pointer = id;
     else touch = id;
@@ -110,6 +111,10 @@ export function bindHostScroll(
   };
 
   const moveGesture = (clientX: number, clientY: number): boolean => {
+    if (gestureOwner !== opts.scrollOwner?.()) {
+      resetGesture();
+      return true;
+    }
     const dx = clientX - lastX;
     const dy = clientY - lastY;
     if (!engaged) {
@@ -133,10 +138,10 @@ export function bindHostScroll(
       return true;
     }
     panRemainder -= dy;
-    const lines = Math.trunc(Math.abs(panRemainder) / panLinePx);
+    const lines = Math.floor(Math.abs(panRemainder) / panLinePx + (1 - PAN_LINE_THRESHOLD));
     if (!lines) return true;
     const direction = panRemainder < 0 ? "up" : "down";
-    panRemainder %= panLinePx;
+    panRemainder -= Math.sign(panRemainder) * lines * panLinePx;
     scroll(direction, Math.min(lines, 40), "wheel", at);
     return true;
   };
@@ -174,9 +179,14 @@ export function bindHostScroll(
     event.preventDefault();
   };
 
+  const isTap = (point: Pick<PointerEvent, "clientX" | "clientY">) => tapAsClick && !engaged
+    && gestureOwner === opts.scrollOwner?.()
+    && Math.abs(point.clientX - lastX) < ENGAGE_PX && Math.abs(point.clientY - lastY) < ENGAGE_PX
+    && !isPageZoomed(host.ownerDocument);
+
   const onUp = (event: PointerEvent) => {
     if (source !== "pointer" || event.pointerId !== pointer) return;
-    const tap = event.type === "pointerup" && tapAsClick && !engaged && !isPageZoomed(host.ownerDocument)
+    const tap = event.type === "pointerup" && isTap(event)
       && (event.pointerType === "touch" || event.pointerType === "pen");
     const held = performance.now() - startedAt >= TAP_HOLD_MS;
     resetGesture();
@@ -201,6 +211,9 @@ export function bindHostScroll(
   // That walks shell history or moves an editor's cursor, so the host takes
   // the wheel before xterm sees it and scrolls the pane on the computer.
   const onWheel = (event: WheelEvent) => {
+    const owner = opts.scrollOwner?.();
+    if (owner !== wheelOwner) wheelRemainder = 0;
+    wheelOwner = owner;
     const zoom = event.ctrlKey || event.metaKey;
     if (!zoom && panSideways(event)) {
       event.preventDefault();
@@ -213,10 +226,14 @@ export function bindHostScroll(
     // A pinch or a browser zoom stays the browser's.
     if (zoom) return;
     if (opts.panXScroller?.() && Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
-    if (opts.capturePan && !opts.capturePan(-event.deltaY)) return;
+    if (opts.capturePan && !opts.capturePan(-event.deltaY)) {
+      wheelRemainder = 0;
+      return;
+    }
     event.preventDefault();
     const unit = event.deltaMode === 1 ? SCROLL_LINE_PX
       : event.deltaMode === 2 ? SCROLL_LINE_PX * (opts.pageLines?.() ?? pageLineCount(24)) : 1;
+    if (wheelRemainder * event.deltaY < 0) wheelRemainder = 0;
     wheelRemainder += event.deltaY * unit;
     const lines = Math.trunc(Math.abs(wheelRemainder) / SCROLL_LINE_PX);
     if (!lines) return;
@@ -271,7 +288,7 @@ export function bindHostScroll(
     if (source !== "touch" || touch === null) return;
     const point = findTouch(event.changedTouches, touch);
     if (!point) return;
-    const tap = tapAsClick && !engaged && !isPageZoomed(host.ownerDocument);
+    const tap = isTap(point);
     const held = performance.now() - startedAt >= TAP_HOLD_MS;
     resetGesture();
     if (tap) tapAsMouse(host, point, held);

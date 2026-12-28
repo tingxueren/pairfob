@@ -42,6 +42,16 @@ describe("a written path as a path of the workspace", () => {
 describe("reading a pane's turn", () => {
   const session = (read?: (paneId: string) => Promise<string[] | null>) => ({ agentTurnWrites: read }) as never;
 
+  test("a late file list cannot claim the next agent's changes on the same pane", async () => {
+    const replace = (instance: string) => replaceAgentsFromSnapshot({ panes: [{ pane_id: "p1", workspace_id: "w1",
+      agent: "codex", agent_status: "idle", terminal_id: "term", agent_instance_id: instance }] });
+    replace("first");
+    const pending = loadTurnWrites(session(async () => ["old.ts"]), "p1", ROOT, CWD);
+    replace("second");
+    await pending;
+    expect(turnWrites("p1", ROOT)).toEqual([]);
+  });
+
   test("keeps the files inside the workspace, each once, for that pane and root only", async () => {
     const live = session(async () => [`${ROOT}/src/app.ts`, "src/app.ts", "src/styles.scss", "/etc/hosts"]);
     await loadTurnWrites(live, "p1", ROOT, CWD);

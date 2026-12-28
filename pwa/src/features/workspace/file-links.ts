@@ -15,6 +15,7 @@ import { enterWorkspace, loadDirectory, showWorkspaceTab, loadWorkspaceFile } fr
 import { arrivingDirectly } from './detail-travel';
 import { openWorkspaceInspector } from './inspector';
 import { activeScope, getWorkspaceSnapshot, readCache } from './store';
+import { capabilityEnabled } from '../operations/capabilities-store';
 
 export function captureFileLinkOwner() {
   const session = liveSession();
@@ -28,12 +29,29 @@ export function captureFileLinkOwner() {
     current() {
       const now = dashboardStore.get().agents.find(item => item.paneId === paneId);
       return !!session && liveSession() === session && openPaneId() === paneId && !!now
-        && now.cwd === cwd && now.runtimeSession === runtime && session.herdSession?.() === herdSession;
+        && now.cwd === cwd && now.runtimeSession === runtime && session.herdSession?.() === herdSession
+        && now.terminalId === pane?.terminalId && now.agentInstanceId === pane?.agentInstanceId;
     },
   };
 }
 
 let latestOpen = 0;
+export async function openTurnChanges(owner: ReturnType<typeof captureFileLinkOwner>): Promise<void> {
+  if (!owner.current() || !isAgentChat() || currentScreen() !== 'pane' || !capabilityEnabled('trace_writes')) return;
+  const request = ++latestOpen;
+  if (isRoomy()) await openWorkspaceInspector();
+  else {
+    parkComposeView();
+    leaveAgentChat({ rememberGuided: false, paint: false });
+    await enterWorkspace(owner.paneId, 'agent');
+  }
+  if (request !== latestOpen || !owner.current()) return;
+  const snapshot = getWorkspaceSnapshot();
+  if (!snapshot.descriptor || snapshot.paneId !== owner.paneId) return;
+  const tab = snapshot.descriptor.features.git_status ? 'changes' : 'files';
+  if (snapshot.view !== 'browser' || snapshot.tab !== tab) showWorkspaceTab(tab);
+}
+
 export async function openChatFile(value: string, owner: ReturnType<typeof captureFileLinkOwner>): Promise<void> {
   return openPaneFile(value, owner);
 }

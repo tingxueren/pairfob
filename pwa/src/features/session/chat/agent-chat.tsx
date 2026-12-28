@@ -1,4 +1,5 @@
 import { PromptProgressView, usePromptProgressNote } from "./prompt-progress-view";
+import { DeliveryReview } from "../drafts/delivery-review";
 import { ArrowDown, History } from "lucide-react";
 import { isAgentChat, openPaneId } from "../session-store";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
@@ -175,6 +176,7 @@ function AgentChatView({ includeBack, handlers }: AgentChatProps) {
     <div className="agent-stream-wrap">
       <AgentStream streamRef={stream} items={items} working={working} waiting={status === "blocked"} stale={stale}
         verified={verified} progress={progress} follow={chat.agentTraceFollow} hasOlder={chat.agentTraceNext !== null}
+        turnFiles={agent?.agent === "codex" && capabilityEnabled("trace_writes") && !chat.agentTracePending && chat.agentTraceLoadState === "ready"}
         historyLoads={chat.agentTraceOlder}
         empty={emptySpec(working)}
         busy={chat.agentTraceBusy || (!chat.agentTraceItems.length && chat.agentTraceLoadState === "cold")}
@@ -203,6 +205,7 @@ function AgentChatView({ includeBack, handlers }: AgentChatProps) {
     </div>
     {chat.readingReturn && <ReadingReturnBar />}
     <PromptProgressView note={progress} pending={chat.agentTracePending} />
+    <DeliveryReview />
     <AgentCompose />
   </div>;
 }

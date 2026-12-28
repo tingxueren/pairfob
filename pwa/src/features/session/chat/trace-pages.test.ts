@@ -89,6 +89,25 @@ test("a complete reset remains authoritative and an identical refresh publishes 
   expect(chatSnapshot()).toBe(snapshot);
 });
 
+test("a repeated question and identical reply do not identify a branch", () => {
+  const repeated = turns(1, 1);
+  applyTracePage(page(repeated), false);
+  applyTracePage(page([...repeated, ...turns(2, 2)]), true);
+  const incoming = [...repeated, ...turns(3, 3)];
+  applyTracePage(page(incoming, "fresh"), false);
+  expect(chatSnapshot().agentTraceItems).toEqual(incoming);
+  expect(chatSnapshot().agentTraceNext).toBe("fresh");
+});
+
+test("losing an optional timestamp does not prove another identical prompt arrived", () => {
+  const prior = turns(1, 1);
+  setPendingTurn("Question 1", [{ ...prior[0], at: 123 }, prior[1]]);
+  applyTracePage(page(prior), false);
+  expect(chatSnapshot().agentTracePending).toBe("Question 1");
+  applyTracePage(page([...prior, ...prior]), false);
+  expect(chatSnapshot().agentTracePending).toBe("");
+});
+
 test("a newly recorded prompt absorbs its optimistic duplicate", () => {
   applyTracePage(page(turns(1, 3)), false);
   setPendingTurn("Question 4", turns(1, 3));

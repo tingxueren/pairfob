@@ -340,7 +340,7 @@ async function performAgentTraceRefresh(older = false): Promise<boolean> {
   batch(() => {
     if (!background) setTraceBusy(true);
     if (!older && !chatSnapshot().agentTraceItems.length && !chatSnapshot().agentTracePending) setTraceLoadState("loading");
-    if (!older && (chatSnapshot().agentTraceNote || chatSnapshot().agentTraceTruncated)) {
+    if (!older && !background && (chatSnapshot().agentTraceNote || chatSnapshot().agentTraceTruncated)) {
       applyTrace({ agentTraceNote: "", agentTraceTruncated: false });
     }
   });
@@ -369,7 +369,9 @@ async function performAgentTraceRefresh(older = false): Promise<boolean> {
       let applied = false;
       batch(() => {
         applied = applyTracePage(page, cursor !== null);
-        if (page.truncated && !chatSnapshot().agentTraceTruncated) applyTrace({ agentTraceTruncated: true });
+        const truncated = !!page.truncated || (cursor !== null && chatSnapshot().agentTraceTruncated);
+        if (truncated !== chatSnapshot().agentTraceTruncated) applyTrace({ agentTraceTruncated: truncated });
+        if (background && chatSnapshot().agentTraceNote) applyTrace({ agentTraceNote: "" });
         setTraceLoadState("ready");
       });
       if (retiredTrace(request, ownerVersion, session, paneId)) return false;
@@ -377,9 +379,7 @@ async function performAgentTraceRefresh(older = false): Promise<boolean> {
       markAppPerformance("first-session-data");
       if (!older && pulls === 0) noteRecoveryStep(liveSession(), recovery, "recovery_first_data", "AgentTrace");
       pulls += 1;
-      // The cache is what a return visit paints, so every successful read
-      // refreshes it even when nothing was drawn.
-      rememberTrace(paneId);
+      if (applied && !background) rememberTrace(paneId);
       // No stream on screen is a paint to repair, whatever the page holds.
       const paint = applied || !background || !beforeStream;
       if (paint && (applied || pulls === 1)) {

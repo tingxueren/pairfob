@@ -7,11 +7,12 @@ import { runtimeStore } from "../../connection/runtime-store";
 import { dashboardStore } from "../../dashboard/catalog-store";
 import { composeBlock } from "../compose-connection";
 import { composeDraft, composeIME, composeLive, composeStore, setComposeDraft } from "../compose-store";
-import { currentComposeInputMode, currentViewIncarnation } from "../drafts/compose-drafts";
+import { currentComposeDraftScope, currentComposeInputMode, currentViewIncarnation } from "../drafts/compose-drafts";
+import { nextDraftRevision, writeStoredDraft } from "../drafts/state-drafts";
 import { openPaneId, sessionStore } from "../session-store";
 import { flushDraft, queueDraft, targetEnabled, targetFor, type DraftTarget } from "./draft-queue";
 import { activeDraftGeneration, draftFailure, subscribeDraftSettings } from "./draft-settings";
-import { recoveryOwner, stillDisplays, subscribeCatalogProof, type RecoveryOwner } from "./owner";
+import { displayedOwner, recoveryOwner, stillDisplays, subscribeCatalogProof, type RecoveryOwner } from "./owner";
 
 export type DraftInvitation = {
   text?: string;
@@ -118,6 +119,28 @@ export function watchDraftField(
   };
 
   const flush = () => { if (binding) flushDraft(binding.target); };
+  const incarnation = currentViewIncarnation();
+  const session = liveSession();
+  let occupant = displayedOwner(openPaneId());
+  const checkOccupant = () => {
+    if (incarnation !== currentViewIncarnation() || session !== liveSession() || !field.isConnected) return;
+    const scope = currentComposeDraftScope();
+    if (!scope || scope.mode !== mode || scope.paneId !== pane) return;
+    const next = displayedOwner(pane);
+    const prior = occupant;
+    if (!next || prior?.identity === next.identity) return;
+    occupant = next;
+    if (!prior || !batchMode() || prior.daemonId !== scope.daemonId || (!composeDraft() && !composeIME())) return;
+    flush();
+    binding = null;
+    hide();
+    const text = composeDraft();
+    if (text) writeStoredDraft(scope, { text, revision: nextDraftRevision(), error: "" }, prior.identity);
+    field.blur();
+    field.value = "";
+    setComposeDraft("");
+    resize(field);
+  };
   const sync = () => {
     const generation = activeDraftGeneration();
     const owner = generation && batchMode() && currentComposeInputMode() === mode
@@ -181,7 +204,7 @@ export function watchDraftField(
   let pane = openPaneId();
   const releases = [
     subscribeDraftSettings(sync), subscribeCatalogProof(sync), connectionStore.subscribe(sync),
-    dashboardStore.subscribe(sync), runtimeStore.subscribe(sync), computersStore.subscribe(sync),
+    dashboardStore.subscribe(() => { checkOccupant(); sync(); }), runtimeStore.subscribe(sync), computersStore.subscribe(sync),
     navigationStore.subscribe(sync), composeStore.subscribe(composeChanged),
     sessionStore.subscribe(() => {
       if (openPaneId() === pane && (!binding || binding.incarnation === currentViewIncarnation())) return;

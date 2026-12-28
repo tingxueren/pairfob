@@ -18,8 +18,7 @@ type Lift = { roomHeight: number; visibleHeight: number };
 /** What the last fit measured, for the frames that move the cursor before the next one. */
 const lifts = new WeakMap<HTMLElement, Lift>();
 
-/** Only the cursor's row is read, and the cell xterm measured. */
-type CursorSource = { buffer: { active: { cursorY: number } } };
+type CursorSource = { buffer: { active: { cursorY: number; viewportY: number; baseY: number } } };
 
 /**
  * Keep the canvas as tall as the room when the row shows less of it. How far it
@@ -74,8 +73,10 @@ export function liftClip(slide: number, cellHeight: number): number {
 export function followCursor(canvas: HTMLElement | null, terminal: CursorSource): void {
   const lift = canvas ? lifts.get(canvas) : undefined;
   if (!canvas || !lift) return;
+  const { cursorY, viewportY, baseY } = terminal.buffer.active;
+  if (viewportY < baseY) return;
   const cellHeight = cssCellOf(terminal)?.height ?? 0;
-  const slide = cursorLift({ ...lift, cellHeight, cursorRow: terminal.buffer.active.cursorY });
+  const slide = cursorLift({ ...lift, cellHeight, cursorRow: cursorY });
   const margin = slide > 0 ? `-${slide}px` : "";
   if (canvas.style.marginTop !== margin) canvas.style.marginTop = margin;
   const cut = liftClip(slide, cellHeight);

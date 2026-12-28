@@ -106,17 +106,20 @@ function numberedDialog(lines: string[]): TerminalDialog | null {
   // Walk up through the option run. Indented lines between options continue the
   // option below them (a label wrapped onto several lines).
   const found: Parsed[] = [];
+  let wrapped: string[] = [];
   let top = end;
   for (let index = end; index >= 0; index -= 1) {
     const trimmed = lines[index].trim();
     const parsed = option(trimmed);
     if (parsed) {
-      found.unshift(parsed);
+      found.unshift({ ...parsed, label: [parsed.label, ...wrapped].join(" ") });
+      wrapped = [];
       top = index;
       if (parsed.number === 1) break;
       continue;
     }
-    if (!trimmed || RULE.test(trimmed) || /^\s{2,}\S/u.test(lines[index])) continue;
+    if (!trimmed || RULE.test(trimmed)) continue;
+    if (/^\s{2,}\S/u.test(lines[index])) { wrapped.unshift(trimmed); continue; }
     return null;
   }
   const ordered = found.length >= 2 && found.every((entry, index) => entry.number === index + 1);

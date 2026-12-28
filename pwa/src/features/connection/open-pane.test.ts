@@ -60,6 +60,35 @@ afterEach(() => {
 });
 
 describe("openPane atomic transition", () => {
+  test("an inbox ticket revoked while closing the terminal cannot select the replacement", async () => {
+    await resetBoardTestDOM();
+    setPhase("live");
+    setScreen("pane");
+    selectPane("source");
+    let valid = true;
+    let close!: () => void;
+    const closed = new Promise<void>(resolve => { close = resolve; });
+    const opening = openPaneWithOwner("destination", ports({
+      isFullTerminal: () => true, currentScreen: () => "pane", targetCurrent: () => valid,
+      leaveFullTerminal: async () => { await closed; return { from: 1, to: 1 }; },
+    }));
+    valid = false;
+    close();
+    expect(await opening).toBeNull();
+    expect(openPaneId()).toBe("source");
+  });
+  test("reopening an occupied pane from home never restores the previous agent's text", async () => {
+    await resetBoardTestDOM();
+    setPhase("live");
+    setCredential(credential());
+    setScreen("home");
+    applySnapshot({ panes: [{ pane_id: "reused", workspace_id: "workspace", terminal_id: "term", agent_instance_id: "new" }] });
+    const scope = { daemonId: currentDaemonId(), paneId: "reused", mode: "guided" } as const;
+    writeStoredDraft(scope, { text: "previous", error: "old error" }, "old-owner");
+    await openPaneWithOwner("reused", ports());
+    expect(composeStore.get().composeDraft).toBe("");
+    expect(readStoredDraft(scope).text).toBe("previous");
+  });
   test("a named Herdr session must not inherit a draft from the default session", async () => {
     await resetBoardTestDOM();
     setPhase("live");

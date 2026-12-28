@@ -83,6 +83,10 @@ describe("attention across computers", () => {
       expect(matchesAttention(seen, seen.targets[0], computer([{ ...done, ...change }]))).toBeFalse();
     }
     const unbound = computer([{ ...row, terminalId: undefined }]);
-    expect(matchesAttention(unbound, unbound.targets[0], unbound)).toBeFalse();
+    expect(unbound.targets).toHaveLength(0);
+    expect(unbound.waiting).toBe(0);
+    expect(unbound.unverified).toBe(1);
+    const privateRow = computer([{ ...row, paneLabel: "tool --private value", workspaceLabel: "/internal/demo" }]);
+    expect(privateRow.targets[0]).toMatchObject({ title: "codex", place: "demo" });
   });
 });

@@ -10,10 +10,10 @@ import {
 } from "../../features/dashboard/model/computer-attention";
 import { computers, credential, currentDaemonId, currentHerdSession } from "../../features/computers/catalog-store";
 import { networkOnline, notificationTarget, pairingFragment, phase } from "../../features/connection/connection-store";
-import { heldDashboard, openPane } from "../../features/connection/controller";
+import { heldDashboard, openPaneWithOwner, refreshSnapshot } from "../../features/connection/controller";
 import { runtimeStore } from "../../features/connection/runtime-store";
-import { dashboardStore } from "../../features/dashboard/catalog-store";
-import { verifiedCatalogAt } from "../../features/session/recovery/owner";
+import { dashboardStore, refreshBusy, refreshBusyStore } from "../../features/dashboard/catalog-store";
+import { catalogRevision, verifiedCatalogAt } from "../../features/session/recovery/owner";
 import { listPolicy } from "../../features/settings/preferences-store";
 
 /** A passive projection. The parked rows come from the same held session
@@ -74,8 +74,8 @@ function canFollow(): boolean {
 
 /** One user intent. The normal switch refreshes the runtime; a cached
  * picture never opens a pane or acknowledges a completion on its own. */
-export async function followComputerAttention(expected: ComputerAttention, target?: AttentionTarget): Promise<void> {
-  await followComputerResult(expected, target, readComputerAttention);
+export async function followComputerAttention(expected: ComputerAttention, target?: AttentionTarget, opened?: () => void): Promise<void> {
+  await followComputerResult(expected, target, readComputerAttention, opened);
 }
 
 export async function followComputerResult(
@@ -84,6 +84,7 @@ export async function followComputerResult(
   read: () => Array<Pick<ComputerAttention, "daemonId" | "current" | "credentialKey" | "sessionKey" | "verifiedAt"> & {
     targets: Array<Pick<AttentionTarget, "paneId" | "proof">>;
   }>,
+  opened?: () => void,
 ): Promise<void> {
   const request = ++latest;
   if (!networkOnline()) {
@@ -98,31 +99,54 @@ export async function followComputerResult(
     showStatus(t("inbox.changed"));
     return;
   }
-  if (!expected.current) {
+  if (!expected.current || (target && opened)) {
     // Navigation, intervening input and backgrounding all relinquish the
     // pending jump, even if the user lands on this machine again later.
     const cancel = () => { if (latest === request) ++latest; };
+    const destination = expected.current ? currentScreen() : "home";
+    const revision = catalogRevision();
     const release = navigationStore.subscribe(() => {
-      if (currentScreen() !== "home") cancel();
+      if (currentScreen() !== destination) cancel();
     });
     const events = ["pointerdown", "keydown", "wheel", "visibilitychange", "pagehide"];
     for (const event of events) window.addEventListener(event, cancel, true);
     try {
-      await switchComputer(expected.daemonId);
+      if (expected.current) {
+        while (refreshBusy() && latest === request) {
+          await new Promise<void>(resolve => {
+            const stop = refreshBusyStore.subscribe(() => {
+              if (refreshBusy()) return;
+              stop();
+              resolve();
+            });
+          });
+        }
+        if (latest !== request || !canFollow() || currentDaemonId() !== expected.daemonId) return;
+        await refreshSnapshot();
+      }
+      else await switchComputer(expected.daemonId);
     } finally {
       release();
       for (const event of events) window.removeEventListener(event, cancel, true);
     }
-    if (latest !== request || currentScreen() !== "home") return;
+    if (latest !== request || currentScreen() !== destination) return;
+    if (target && revision === catalogRevision()) {
+      showStatus(t("inbox.checking"));
+      return;
+    }
   }
   if (!target || !canFollow() || currentDaemonId() !== expected.daemonId) return;
-  const fresh = read().find(row => row.current);
-  if (!fresh?.verifiedAt || fresh.daemonId !== expected.daemonId || fresh.credentialKey !== expected.credentialKey
-    || fresh.sessionKey !== expected.sessionKey || !target.proof
-    || !fresh.targets.some(row => row.paneId === target.paneId && row.proof === target.proof)) {
-    showStatus(t(fresh?.verifiedAt ? "inbox.changed" : "inbox.checking"));
+  const targetCurrent = () => {
+    const fresh = read().find(row => row.current);
+    return latest === request && canFollow() && !!fresh?.verifiedAt && fresh.daemonId === expected.daemonId
+      && fresh.credentialKey === expected.credentialKey && fresh.sessionKey === expected.sessionKey && !!target.proof
+      && fresh.targets.some(row => row.paneId === target.paneId && row.proof === target.proof);
+  };
+  if (!targetCurrent()) {
+    showStatus(t(read().find(row => row.current)?.verifiedAt ? "inbox.changed" : "inbox.checking"));
     return;
   }
   clearBoardReturn();
-  await openPane(target.paneId, null);
+  const navigation = await openPaneWithOwner(target.paneId, null, { targetCurrent });
+  if (navigation?.isCurrent() && latest === request && currentDaemonId() === expected.daemonId) opened?.();
 }

@@ -1,4 +1,6 @@
 import { liveSession } from "../../computers/catalog-store";
+import { composeBlock } from "../compose-connection";
+import { paneOwnerKey } from "../pane-owner";
 import { openPaneId, paneFollow, paneRow, setPaneFollow, setPaneRow, setTermSelect, termSelect } from "../session-store";
 import { prefersReducedMotion } from "../../../lib/dom";
 import { MOTION_MS } from "../../../shared/ui/dom/motion";
@@ -19,7 +21,8 @@ import { sendPage } from "./keys";
 import { paneModel, type PaneModel } from "./pane-model";
 import { markCaughtUp } from "./unread";
 
-const BOTTOM_SLACK = 32;
+const SCROLL_ROUNDING_PX = 1;
+const TOUCH_SETTLE_MS = 150;
 const TAP_SLOP_PX = 8;
 const HOLD_MS = 420;
 /** The chip's exit (`.term-jump-out`, terminal.scss): gone before the scroll it started has arrived. */
@@ -30,6 +33,9 @@ const SCROLL_TICK_MS = 240;
 let jumpTimer = 0;
 let lastScrollTick = 0;
 let jumpLeaving = false;
+let jumpingTerm: HTMLElement | null = null;
+const touchUntil = new WeakMap<HTMLElement, number>();
+const remotePans = new WeakSet<HTMLElement>();
 let frozenDisplay: { session: ReturnType<typeof liveSession>; paneId: string; model: PaneModel } | null = null;
 /** Text dragged out of the buffer with a mouse is selected right now (no select mode). */
 let dragSelection = false;
@@ -60,6 +66,7 @@ export function cancelTermJump(): void {
   window.clearTimeout(jumpTimer);
   jumpTimer = 0;
   jumpLeaving = false;
+  jumpingTerm = null;
 }
 
 /**
@@ -171,7 +178,15 @@ export function bindDragSelection(term: HTMLElement): () => void {
 }
 
 export function atBottom(term: HTMLElement): boolean {
-  return term.scrollHeight - term.scrollTop - term.clientHeight < BOTTOM_SLACK;
+  return term.scrollHeight - term.scrollTop - term.clientHeight <= SCROLL_ROUNDING_PX;
+}
+
+export function followingOutput(term: HTMLElement): boolean {
+  return jumpingTerm === term || atBottom(term);
+}
+
+export function touchScrolling(term: HTMLElement): boolean {
+  return !remotePans.has(term) && (touchUntil.get(term) ?? 0) > performance.now();
 }
 
 export function stickBottom(): void {
@@ -224,6 +239,7 @@ export function jumpToBottom(jump: HTMLElement): void {
   setPaneFollow(true);
   markCaughtUp(openPaneId(), paneModel().texts);
   jumpLeaving = true;
+  jumpingTerm = term;
   notifyTermDisplay();
   term.scrollTo({ top: term.scrollHeight, behavior: "smooth" });
   window.clearTimeout(jumpTimer);
@@ -243,6 +259,7 @@ export function sendGuidedTuiScroll(direction: "up" | "down", lines = 1, source:
   const paneId = openPaneId();
   if (!session || !paneId) return;
   const term = termElement();
+  if (term && touchUntil.get(term) === Infinity) remotePans.add(term);
   const cols = Math.min(
     TERMINAL_MAX_COLS,
     Math.max(TERMINAL_MIN_COLS, Math.round((term?.clientWidth || 480) / Math.max(1, termFontPx() * 0.6))),
@@ -257,11 +274,13 @@ export function sendGuidedTuiScroll(direction: "up" | "down", lines = 1, source:
     haptic(4);
   }
   // In its turn among what was typed before it; a pane left meanwhile gets nothing.
+  const target = paneOwnerKey(paneId);
+  const current = () => liveSession() === session && openPaneId() === paneId && target === paneOwnerKey(paneId) && !composeBlock();
   liveOrder.submit("wheel", () => {
-    if (liveSession() !== session || openPaneId() !== paneId) return;
-    void guidedScrollController.scroll({ session, paneId, cols, rows }, direction, lines).then(
+    if (!current()) return;
+    void guidedScrollController.scroll({ session, paneId, cols, rows, current }, direction, lines).then(
       (written) => {
-        if (written) scheduleScreenRead(performance.now());
+        if (written && current()) scheduleScreenRead(performance.now());
       },
       (error) => {
         void reportMutationError(session, error);
@@ -298,8 +317,8 @@ function scheduleScreenRead(since: number): void {
 export function guidedCapturePan(fingerDy: number): boolean {
   const term = termElement();
   if (!term) return false;
-  if (term.scrollHeight - term.clientHeight <= 8) return true;
-  if (fingerDy > 0 && term.scrollTop <= 1) return true;
+  if (term.scrollHeight - term.clientHeight <= SCROLL_ROUNDING_PX) return true;
+  if (fingerDy > 0 && term.scrollTop <= SCROLL_ROUNDING_PX) return true;
   if (fingerDy < 0 && atBottom(term)) return true;
   return false;
 }
@@ -380,6 +399,7 @@ export function bindTap(term: HTMLElement, onRow: (index: number, at?: RowPress)
     if (wasArmed) gestures?.onPan?.();
   };
   const onDown = (event: PointerEvent) => {
+    jumpingTerm = null;
     if (retired || !event.isPrimary || termSelect() || isPageZoomed(term.ownerDocument)) return;
     armed = true;
     panned = false;
@@ -405,6 +425,8 @@ export function bindTap(term: HTMLElement, onRow: (index: number, at?: RowPress)
   // Output that follows the bottom scrolls too; only a scroll under a finger
   // (or the browser taking the gesture over) is the reader moving the buffer.
   const onScroll = () => {
+    if (jumpingTerm === term && atBottom(term)) jumpingTerm = null;
+    if (touchScrolling(term) && touchUntil.get(term) !== Infinity) touchUntil.set(term, performance.now() + TOUCH_SETTLE_MS);
     if (armed) pan();
     else panned = true;
   };
@@ -413,7 +435,23 @@ export function bindTap(term: HTMLElement, onRow: (index: number, at?: RowPress)
     if (armed) pan();
   };
   const onWheel = () => {
+    jumpingTerm = null;
     if (!retired) gestures?.onPan?.();
+  };
+  const contacts = new Set<number>();
+  const onTouchStart = (event: TouchEvent) => {
+    jumpingTerm = null;
+    remotePans.delete(term);
+    for (const touch of Array.from(event.changedTouches ?? event.touches)) contacts.add(touch.identifier);
+    touchUntil.set(term, Infinity);
+  };
+  const releaseTouches = () => {
+    contacts.clear();
+    if (touchUntil.has(term)) touchUntil.set(term, performance.now() + TOUCH_SETTLE_MS);
+  };
+  const onTouchEnd = (event: TouchEvent) => {
+    for (const touch of Array.from(event.changedTouches ?? [])) contacts.delete(touch.identifier);
+    if (!contacts.size || !event.touches.length) releaseTouches();
   };
   const onUp = (event: PointerEvent) => {
     const wasArmed = armed;
@@ -438,6 +476,11 @@ export function bindTap(term: HTMLElement, onRow: (index: number, at?: RowPress)
   term.addEventListener("pointermove", onMove, { passive: true });
   term.addEventListener("scroll", onScroll, { passive: true });
   term.addEventListener("wheel", onWheel, { passive: true });
+  term.addEventListener("touchstart", onTouchStart, { passive: true });
+  term.addEventListener("touchend", onTouchEnd, { passive: true });
+  term.addEventListener("touchcancel", onTouchEnd, { passive: true });
+  window.addEventListener("blur", releaseTouches);
+  term.ownerDocument.addEventListener("visibilitychange", releaseTouches);
   term.addEventListener("pointerup", onUp, { passive: true });
   term.addEventListener("pointercancel", onBrowserPan);
   term.addEventListener("contextmenu", onContextMenu);
@@ -448,6 +491,13 @@ export function bindTap(term: HTMLElement, onRow: (index: number, at?: RowPress)
     term.removeEventListener("pointermove", onMove);
     term.removeEventListener("scroll", onScroll);
     term.removeEventListener("wheel", onWheel);
+    term.removeEventListener("touchstart", onTouchStart);
+    term.removeEventListener("touchend", onTouchEnd);
+    term.removeEventListener("touchcancel", onTouchEnd);
+    window.removeEventListener("blur", releaseTouches);
+    term.ownerDocument.removeEventListener("visibilitychange", releaseTouches);
+    touchUntil.delete(term);
+    remotePans.delete(term);
     term.removeEventListener("pointerup", onUp);
     term.removeEventListener("pointercancel", onBrowserPan);
     term.removeEventListener("contextmenu", onContextMenu);
@@ -563,18 +613,17 @@ export function bindPinch(term: HTMLElement): () => void {
 
 export function sessionScroll(): { top: number; left: number; bottom: boolean } {
   const prev = termElement();
-  return prev ? { top: prev.scrollTop, left: prev.scrollLeft, bottom: atBottom(prev) } : { top: 0, left: 0, bottom: true };
+  return prev ? { top: prev.scrollTop, left: prev.scrollLeft, bottom: followingOutput(prev) } : { top: 0, left: 0, bottom: true };
 }
 
-/** Restore scroll after the DOM update and again on the next animation frame. */
 export function restoreTermScroll(term: HTMLElement, scroll: { top: number; left: number; bottom: boolean }): void {
-  const apply = () => {
-    if (termElement() !== term) return;
-    term.scrollLeft = scroll.left;
-    term.scrollTop = scroll.bottom ? term.scrollHeight : scroll.top;
-  };
-  apply();
-  requestAnimationFrame(apply);
+  if (termElement() !== term) return;
+  if (term.scrollLeft !== scroll.left) term.scrollLeft = scroll.left;
+  if (scroll.bottom) {
+    if (!atBottom(term)) term.scrollTop = term.scrollHeight;
+  } else if (term.scrollTop !== scroll.top) {
+    term.scrollTop = scroll.top;
+  }
 }
 
 export function toggleTermWrap(): void {

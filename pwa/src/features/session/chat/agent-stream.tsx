@@ -1,4 +1,4 @@
-import { captureFileLinkOwner, openChatFile } from "../../workspace/file-links";
+import { captureFileLinkOwner, openChatFile, openTurnChanges } from "../../workspace/file-links";
 import { useLayoutEffect, useMemo, useRef, useState, memo, type MouseEvent, type ReactNode, type Ref } from "react";
 import { renderMarkdown } from "../../../lib/agent-markdown";
 import { groupAgentTurns, replyText, submittedText, turnKey, type AgentTurn } from "../../../lib/agent-trace-view";
@@ -107,6 +107,7 @@ function workKey(turn: AgentTurn): string {
 }
 
 type TurnState = {
+  turnFiles: boolean;
   live: boolean; waiting: boolean; stale: boolean; verified: boolean; pending?: PromptProgressNote;
   /** Another turn follows; partial: older pages hold this turn's start. */
   hasNext: boolean; partial: boolean; follow: boolean;
@@ -187,7 +188,7 @@ function sameTurnState(before: TurnState, after: TurnState): boolean {
   return before.live === after.live && before.waiting === after.waiting && before.stale === after.stale
     && before.verified === after.verified && before.pending === after.pending && before.hasNext === after.hasNext
     && before.partial === after.partial && before.follow === after.follow && before.sent === after.sent
-    && before.historyLoads === after.historyLoads;
+    && before.historyLoads === after.historyLoads && before.turnFiles === after.turnFiles;
 }
 
 type TraceTurnProps = {
@@ -213,6 +214,8 @@ const TraceTurn = memo(function TraceTurn({ turn, state, anchor, kept, onCopy, o
   const { live, waiting } = state;
   const outcome = turnOutcome(turn.items, state);
   const tools = entries.filter((item) => item.type === "tool");
+  const failure = tools.filter(item => item.toolState === "error").at(-1);
+  const files = !live && state.turnFiles && tools.length > 0 ? captureFileLinkOwner() : null;
   // A turn that stopped on a failed step already names it.
   if (!live && !reply.length && tools.length && !interrupted && outcome.tone !== "error") {
     // A message sent mid-run starts a new turn; the work goes on there.
@@ -233,6 +236,11 @@ const TraceTurn = memo(function TraceTurn({ turn, state, anchor, kept, onCopy, o
       anchor={{ anchor: `${anchor.key}:work`, ordinal: anchor.ordinal, ordinalFromEnd: anchor.ordinalFromEnd }} />}
     {live && waiting && <NeedsYouCard ask={pendingAsk(turn.items)} raised={asked} onTerminal={onTerminal} onAnswered={onAnswered} />}
     {reply.length > 0 && <AssistantReply items={reply} final={!live} anchor={anchor} part="reply" onCopy={onCopy} />}
+    {!live && (failure || files) && <div className="turn-evidence">
+      {failure && <Button className="btn btn-small turn-failure" onClick={() => onOpenStep(failure, entries, { key: anchor.key, ordinal: anchor.ordinal })}>
+        {t("work.state.error")} · {stepObject(failure) || failure.name}</Button>}
+      {files && <Button className="btn btn-small turn-files" onClick={() => void openTurnChanges(files)}>{t("work.turnFiles")}</Button>}
+    </div>}
     {compacted && <CompactionDivider />}
   </>;
 }, sameTurnProps);
@@ -270,10 +278,10 @@ function turnAnchors(turns: readonly AgentTurn[]): TraceAnchor[] {
  * is news, whatever its place in a list says.
  */
 export function AgentStream({ items, working, waiting = false, stale = false, verified = false, follow = true, hasOlder = false,
-  historyLoads = 0, progress, empty, busy, kept,
+  historyLoads = 0, progress, empty, busy, kept, turnFiles = false,
   onRetry, onTerminal, onAnswered, onNeedOlder, onFollow, onCopyReply, onOpenStep, truncated, older, streamRef, signature }: {
   items: AgentTraceItem[]; working: boolean; waiting?: boolean; stale?: boolean; verified?: boolean; progress?: PromptProgressNote | null;
-  follow?: boolean; hasOlder?: boolean; historyLoads?: number;
+  follow?: boolean; hasOlder?: boolean; historyLoads?: number; turnFiles?: boolean;
   empty: AgentEmptySpec; busy?: boolean; kept?: DetailsState;
   onRetry?: () => void; onTerminal?: () => void; onAnswered?: () => void; onNeedOlder?: () => void; onFollow?: (follow: boolean, stream: HTMLElement) => void;
   onCopyReply?: CopyReply; onOpenStep?: OpenStep; truncated?: boolean;
@@ -306,6 +314,7 @@ export function AgentStream({ items, working, waiting = false, stale = false, ve
     <div className={read.current.arrived ? "agent-stream-inner has-arrived" : "agent-stream-inner"}>
       {older}
       {(!items.length || empty.kind === "unavailable") && <EmptyPanel spec={empty} onRetry={onRetry} onTerminal={onTerminal} />}
+      {!items.length && waiting && <NeedsYouCard ask={null} onTerminal={onTerminal} onAnswered={onAnswered} />}
       {truncated && items.length > 0 && <p className="agent-trace-limit">{t("chat.truncated")}</p>}
       {/* Claude Code's /clear opens a new transcript: nothing older belongs to it. */}
       {!hasOlder && turns[0]?.user?.type === "command" && /^\/clear\b/.test(turns[0].user.text || "")
@@ -315,7 +324,7 @@ export function AgentStream({ items, working, waiting = false, stale = false, ve
         const live = working && empty.kind !== "unavailable" && last && turn.items.at(-1)?.type !== "interrupt";
         const pending = turn.user?.pending && progress ? progress : undefined;
         return <TraceTurn key={slots[index]} turn={turn} anchor={anchors[index]}
-          state={{ live, waiting: waiting && last, stale, verified, pending, follow,
+          state={{ live, waiting: waiting && last, stale, verified, pending, follow, turnFiles: last && turnFiles && !stale,
             hasNext: !last, partial: index === 0 && hasOlder && !turn.user,
             sent: turn.user?.pending === true && sent !== null, historyLoads }}
           kept={kept} onCopy={onCopyReply} onTerminal={onTerminal} onAnswered={onAnswered} onOpenStep={openStep} />;

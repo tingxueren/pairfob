@@ -21,7 +21,7 @@ const lift = (cursorRow: number, visibleHeight = UNDER_PAD) =>
 
 function terminalAt(row: number, cellHeight: number | null = CELL) {
   return {
-    buffer: { active: { cursorY: row } },
+    buffer: { active: { cursorY: row, viewportY: 0, baseY: 0 } },
     _core: { _renderService: { dimensions: { css: { cell: cellHeight ? { width: 7, height: cellHeight } : undefined } } } },
   };
 }
@@ -64,6 +64,19 @@ describe("how far the canvas slides under the momentary key pad", () => {
 });
 
 describe("the canvas follows the cursor while the pad is open", () => {
+  test("cursor movement does not slide local history and resumes at the live edge", () => {
+    const canvas = document.createElement("div");
+    liftPanCanvas(canvas, ROOM, UNDER_PAD);
+    followCursor(canvas, terminalAt(30));
+    const terminal = terminalAt(0);
+    terminal.buffer.active.baseY = 1;
+    followCursor(canvas, terminal);
+    expect(canvas.style.marginTop).toBe("-178px");
+    terminal.buffer.active.viewportY = 1;
+    followCursor(canvas, terminal);
+    expect(canvas.style.marginTop).toBe("");
+  });
+
   test("the canvas keeps the room's height whatever the cursor does", () => {
     const canvas = document.createElement("div");
     liftPanCanvas(canvas, ROOM, UNDER_PAD);

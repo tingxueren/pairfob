@@ -20,7 +20,8 @@ import { setDesktopLive } from "../src/features/remote-desktop/desktop-status";
 import { clearDesktopSetupDismissals } from "../src/features/remote-desktop/desktop-setup-prompt";
 import { attachLiveSession, setAddingComputer, setComputers, setCredential, setLastUsedDaemon } from "../src/features/computers/catalog-store";
 import { setPairAwaitingApproval, setPairCodeDraft, setPairFailure, setPairManualOpen, resetPairingInput } from "../src/features/pairing/form-store";
-import { liveAgents, resetDashboard, replaceAgentsFromSnapshot } from "../src/features/dashboard/catalog-store";
+import { applySnapshot, liveAgents, resetDashboard, replaceAgentsFromSnapshot } from "../src/features/dashboard/catalog-store";
+import { noteFreshCatalog } from "../src/features/session/recovery/owner";
 import { focusBoard } from "../src/features/board/layout-store";
 import {
   applyPaneRead, resetPaneView, selectPane, setAgentChat, setFullTerminal, setPaneRow, setTermSelect,
@@ -303,7 +304,8 @@ function focusedSnapshot(status: string, agent?: string): ReturnType<typeof data
   return {
     ...base,
     panes: (base.panes ?? []).map((entry) => entry.pane_id === base.focused?.pane_id
-      ? { ...entry, agent_status: status, ...(agent ? { agent } : {}) } : entry),
+      ? { ...entry, agent_status: status, ...(agent ? { agent } : {}),
+        ...(status === "blocked" ? { terminal_id: "qa-terminal", agent_instance_id: `qa-${agent ?? entry.agent}` } : {}) } : entry),
   };
 }
 const idleFocusedSnapshot = () => focusedSnapshot("idle");
@@ -701,7 +703,8 @@ export async function applyScene(name: string, session: FixtureSession): Promise
     if (name === "chat-error") { setTraceLoadState("error"); setTraceNote(t("chat.detailFailed")); }
     if (name === "chat-older") applyTrace({ agentTraceNext: "qa:older", agentTraceTruncated: true });
     if (name === "chat-needs-you" || name === "chat-needs-you-grok" || name === "chat-needs-you-pi") {
-      replaceAgentsFromSnapshot(name === "chat-needs-you" ? blockedFocusedSnapshot() : name === "chat-needs-you-grok" ? blockedGrokSnapshot() : blockedPiSnapshot());
+      applySnapshot(name === "chat-needs-you" ? blockedFocusedSnapshot() : name === "chat-needs-you-grok" ? blockedGrokSnapshot() : blockedPiSnapshot());
+      noteFreshCatalog(session.live);
       const trace = name === "chat-needs-you" ? data.needsYouTrace() : name === "chat-needs-you-grok" ? data.grokNeedsYouTrace() : data.piNeedsYouTrace();
       session.setTrace(trace);
       applyTrace({ agentTraceItems: trace, agentTraceTail: trace.length, agentTraceLoadState: "ready", agentTraceSig: JSON.stringify(trace) });

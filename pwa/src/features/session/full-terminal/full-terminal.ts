@@ -9,7 +9,7 @@ import type { Terminal } from "@xterm/xterm";
 
 import { copy, t, type LocalizedText } from "../../../lib/i18n";
 import { markAppPerformance } from "../../../lib/performance-marks";
-import { composeBlock } from "../compose-connection";
+import { composeBlock, subscribeComposeConnection } from "../compose-connection";
 import {
   ProtocolError,
   TerminalFrameAssembler,
@@ -65,6 +65,7 @@ import { iconFontWatcher } from "./full-terminal-icon-font";
 import { FullTerminalFrameGate } from "./full-terminal-frame-gate";
 import { FullTerminalOpenTracker } from "./full-terminal-open-tracker";
 import { FullTerminalResizeGate } from "./full-terminal-resize";
+import { afterWriteBatch, scheduleTerminalWrite } from "./full-terminal-writes";
 import { terminalRoomHeight } from "./full-terminal-room";
 import { fullTerminalOptions, terminalScreenText, openWebglTerminal, WEBGL_UNAVAILABLE } from "./full-terminal-renderer";
 import { confirmTerminalTakeover } from "./full-terminal-takeover";
@@ -74,7 +75,7 @@ import {
 } from "./full-terminal-state";
 import { track } from "../../../lib/telemetry";
 import { guidedScrollController } from "../guided/guided-scroll";
-import { buildFullTerminalView, publishFullTerminalView, resetFullTerminalView } from "./full-terminal-view";
+import { terminalStatusView, publishFullTerminalView, resetFullTerminalView } from "./full-terminal-view";
 
 let terminalRecovery: TerminalRecoveryDiagnostics | undefined;
 
@@ -88,6 +89,7 @@ let resizeObserver: ReturnType<typeof observeHostResize> = null;
 let unbindScroll: (() => void) | null = null;
 let unbindPinch: (() => void) | null = null;
 let unbindCopy: (() => void) | null = null;
+let releaseConnection: (() => void) | undefined;
 let keyboard: TerminalKeyboard | null = null;
 let lockedFont: number | null = null;
 let fitting = false;
@@ -125,15 +127,7 @@ const terminalStatus = new FullTerminalStatus(() => {
 });
 
 function emitFullTerminalView(): void {
-  const view = buildFullTerminalView({
-    stage: terminalStatus.stage,
-    hasFrame: terminalStatus.hasFrame,
-    detail: terminalStatus.detail,
-    retry: terminalStatus.retry,
-    opening,
-    bridgeId,
-    keyboardOpen: keyboard?.isOpen() === true,
-  });
+  const view = terminalStatusView(terminalStatus, opening, bridgeId, keyboard?.isOpen() === true);
   notifyFullTerminalKeyboard(view.keyboardOpen);
   publishFullTerminalView(view);
 }
@@ -171,7 +165,7 @@ function startCommandPump(
 ): void {
   stopCommandPump();
   commandPump = createTerminalCommandPump(session, terminalId,
-    () => version === bridgeVersion && bridgeId === terminalId && liveSession() === session && isFullTerminal(), {
+    () => version === bridgeVersion && bridgeId === terminalId && liveSession() === session && isFullTerminal() && !composeBlock(), {
     observer: fullTerminalPerf.commandObserver,
     onScrollUnsupported: () => showStatus(t("ft.scrollUnsupported")),
     onError: (error) => {
@@ -184,7 +178,7 @@ function startCommandPump(
 
 /** Ask the computer for `size` unless it was already asked; `remote` is the grid its newest frame reported. */
 function requestResize(size: FullTerminalFittedSize, remote?: { cols: number; rows: number }): void {
-  if (!bridgeId || opening || !commandPump || !resizeGate.admit(size, remote)) return;
+  if (!bridgeId || opening || composeBlock() || !commandPump || !resizeGate.admit(size, remote)) return;
   commandPump.enqueueResize({ cols: size.cols, rows: size.rows, cellWidth: size.cellWidth, cellHeight: size.cellHeight });
 }
 
@@ -212,7 +206,7 @@ function closeTerminalKeyboard(): void {
 }
 
 export function sendFullTerminalScroll(direction: "up" | "down", lines: number, source: "wheel" | "page_key", at?: ScrollAt): void {
-  closeTerminalKeyboard();
+  if (keyboard?.isOpen() && !hardwareKeyboard()) closeTerminalKeyboard();
   if (!bridgeId || opening || !commandPump) return;
   const count = clamp(Math.round(lines), 1, TERMINAL_MAX_ROWS);
   if (terminal && rawStream) {
@@ -220,7 +214,7 @@ export function sendFullTerminalScroll(direction: "up" | "down", lines: number, 
     if (host && !scrollClientTerminal(terminal, host, direction, count, source, at)) showStatus(t("ft.appScrollUnsupported"));
     return;
   }
-  commandPump.enqueueScroll({ direction, lines: count, source, at });
+  if (!composeBlock()) commandPump.enqueueScroll({ direction, lines: count, source, at });
 }
 
 export function pageScrollLines(): number {
@@ -258,6 +252,7 @@ function bindInput(host: HTMLElement): void {
   });
   unbindScroll?.();
   unbindScroll = bindHostScroll(host, sendFullTerminalScroll, cellAt, {
+    scrollOwner: () => `${bridgeVersion}:${terminal?.buffer.active.type}:${terminal?.modes.mouseTrackingMode}`,
     // Fixed columns pan, and so do columns the inspector is covering.
     panXScroller: () => host.classList.contains("is-pan") ? host.querySelector<HTMLElement>(".full-terminal-pan") : null,
     wheelReported: () => reportsWheel(terminal?.modes.mouseTrackingMode),
@@ -358,6 +353,11 @@ async function mount(host: HTMLElement): Promise<void> {
     fit();
     terminal?.registerLinkProvider(terminalLinkProvider(terminal, openFile));
     bindInput(host);
+    releaseConnection = subscribeComposeConnection(() => {
+      if (composeBlock() || terminalDocumentHidden() || version !== rendererVersion) return;
+      if (bridgeId) requestResize(fit(), remoteGrid ?? undefined);
+      else void resumeFullTerminal();
+    });
     // The host also resizes when the inspector opens, the list gives way, a
     // mouse calls up the key pad or a draft grows a line. Those leave the
     // fitted size as it was, and the computer's terminal alone.
@@ -372,6 +372,7 @@ async function mount(host: HTMLElement): Promise<void> {
 }
 
 function disposeRenderer(): void {
+  releaseConnection?.();
   terminalRecovery = undefined;
   rendererVersion++;
   mounting = false;
@@ -409,7 +410,7 @@ async function openBridge(takeover: boolean): Promise<void> {
   const session = liveSession();
   const paneId = openPaneId();
   if (opening || bridgeId || !terminal || !session || !paneId || !isFullTerminal() || document.visibilityState === "hidden") return;
-  if (!session.isConnected()) {
+  if (composeBlock()) {
     terminalStatus.wait(copy("ft.waitRestore"));
     return;
   }
@@ -420,7 +421,7 @@ async function openBridge(takeover: boolean): Promise<void> {
   const recovery = new TerminalRecoveryDiagnostics(session.connectionRecovery?.());
   try {
     const config = await openTracker.prepare(readRuntimeConfig(session));
-    if (!config) return;
+    if (!config || composeBlock()) return;
     const stream = terminalUsesRawStream(config.value);
     if (version !== bridgeVersion || !isFullTerminal() || liveSession() !== session || openPaneId() !== paneId || terminalDocumentHidden()) return;
     const size = fittedSize ?? fit();
@@ -703,23 +704,29 @@ export function handleFullTerminalEvent(event: SessionEvent): boolean {
       if (remoteChanged) requestResize(fit(), nextRemote);
       const writer = terminal;
       if (frameGate.settle(sequence, frame.full, Boolean(writer && frameMatchesGrid(frame, writer)), rawStream) === "wait") return true;
-      if (frame.full) writer?.reset();
       if (writer) {
         const writeVersion = bridgeVersion;
+        const current = () => terminal === writer && bridgeVersion === writeVersion;
         const writeStartedAt = performance.now();
         pendingWriteBytes += frame.data.byteLength;
         fullTerminalPerf.writeStarted(frame.data.byteLength, pendingWriteBytes);
-        noteIcons?.(frame.data);
-        writer.write(frame.data, () => {
-          // The frame may have left the cursor under what covers the last rows, or back above it.
-          if (terminal === writer) followCursor(writer.element?.parentElement ?? null, writer);
-          if (terminal === writer && bridgeVersion === writeVersion) {
-            pendingWriteBytes = Math.max(0, pendingWriteBytes - frame.data.byteLength);
-            fullTerminalPerf.writeCompleted(performance.now() - writeStartedAt, commandMarker);
-            markAppPerformance("first-terminal-write");
-            terminalRecovery?.firstFrame();
-            terminalStatus.frameApplied();
-          }
+        scheduleTerminalWrite(writer, {
+          full: frame.full, current,
+          failed: error => { if (current()) void suspendBridge(true, messageCopy(error)); },
+          apply(done) {
+            if (frame.full) writer.reset();
+            noteIcons?.(frame.data);
+            writer.write(frame.data, () => {
+              done();
+              if (!current()) return;
+              pendingWriteBytes = Math.max(0, pendingWriteBytes - frame.data.byteLength);
+              afterWriteBatch(writer, () => { if (current()) followCursor(writer.element?.parentElement ?? null, writer); });
+              fullTerminalPerf.writeCompleted(performance.now() - writeStartedAt, commandMarker);
+              markAppPerformance("first-terminal-write");
+              terminalRecovery?.firstFrame();
+              terminalStatus.frameApplied();
+            });
+          },
         });
       }
       terminalStatus.set(copy("ft.live"), "live");
@@ -757,7 +764,7 @@ export function handleFullTerminalEvent(event: SessionEvent): boolean {
     terminalStatus.wait(copy("ft.waitRestore"));
     return false;
   }
-  if (event.type === "connected" && !bridgeId) {
+  if (event.type === "connected" && !bridgeId && !composeBlock()) {
     terminalStatus.set(copy("ft.restored"), "opening");
     void resumeFullTerminal();
   }

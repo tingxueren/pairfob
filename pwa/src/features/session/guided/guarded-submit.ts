@@ -13,21 +13,25 @@ export async function guardedSubmit(
   paneId: string,
   text: string,
   isActive: () => boolean,
-  retireDraft: () => void,
+  reserveDraft: () => () => void,
+  submitted: () => void,
 ): Promise<"sent" | "stalled" | "cancelled"> {
   return guardedReply({
     text,
     isActive,
     sendText: async (value) => {
+      const restore = reserveDraft();
       try {
+        if (!isActive()) throw new ProtocolError("conflict");
         await session.sendText(paneId, value);
       } catch (error) {
         // Text with a lost acknowledgement may already be in the PTY. Never
         // offer it as unsent or follow it with Enter after a reconnect.
-        if (error instanceof ProtocolError && error.code === "unknown_outcome") retireDraft();
+        if (error instanceof ProtocolError && error.code === "unknown_outcome") submitted();
+        else restore();
         throw error;
       }
-      retireDraft();
+      submitted();
     },
     // Matching the daemon's bounds makes this hash a proof of the exact screen
     // it will check immediately before sending Enter.

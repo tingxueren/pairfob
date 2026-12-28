@@ -4,6 +4,9 @@ import {
   clearDraftStore,
   currentViewIncarnation,
   draftStoreSize,
+  dismissPrompt,
+  keepPromptForReview,
+  reviewPrompt,
   hasStoredMark,
   subscribeStoredMarks,
   dropPromptLocks,
@@ -19,6 +22,18 @@ import {
   unstickPromptBusy,
   writeStoredDraft,
 } from "./state-drafts";
+
+test("late unknown outcomes never replace an unreviewed submission", () => {
+  keepPromptForReview("agent", "second");
+  const second = reviewPrompt("agent")!;
+  keepPromptForReview("agent", "first");
+  expect(reviewPrompt("other")).toBeNull();
+  expect(reviewPrompt("agent")).toBe(second);
+  dismissPrompt(second.id);
+  dismissPrompt(second.id);
+  expect(reviewPrompt("agent")?.text).toBe("first");
+  clearDraftStore();
+});
 
 const scope = (paneId: string, daemonId = "daemon-a") => ({
   daemonId,

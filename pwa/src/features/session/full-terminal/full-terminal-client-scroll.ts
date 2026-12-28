@@ -1,8 +1,16 @@
 import type { Terminal } from "@xterm/xterm";
+import { followCursor } from "./full-terminal-lift";
 import { reportsWheel, type ScrollAt } from "./full-terminal-scroll";
 
 /** A raw attach stream's history belongs to the viewer, not the remote PTY. */
 export const CLIENT_TERMINAL_HISTORY = 1000;
+
+function scrollHistory(terminal: Terminal, lines: number): void {
+  const buffer = terminal.buffer.active;
+  const inHistory = buffer.viewportY < buffer.baseY;
+  terminal.scrollLines(lines);
+  if (inHistory && buffer.viewportY === buffer.baseY) followCursor(terminal.element?.parentElement ?? null, terminal);
+}
 
 /**
  * Raw-stream viewers scroll their own main buffer. A TUI that requested mouse
@@ -24,7 +32,7 @@ export function scrollClientTerminal(
       && terminal.modes.mouseTrackingMode === "none"
       // Bracketed paste keeps shell line editors local; e.g. less -X wants keys.
       && (!terminal.modes.applicationCursorKeysMode || terminal.modes.bracketedPasteMode);
-    if (hostScroll) terminal.scrollLines(delta * count);
+    if (hostScroll) scrollHistory(terminal, delta * count);
     else terminal.input(direction === "up" ? "\x1b[5~" : "\x1b[6~");
     return true;
   }
@@ -42,7 +50,7 @@ export function scrollClientTerminal(
     return true;
   }
   if (terminal.buffer.active.type === "normal") {
-    terminal.scrollLines(delta * count);
+    scrollHistory(terminal, delta * count);
     return true;
   }
   return false;

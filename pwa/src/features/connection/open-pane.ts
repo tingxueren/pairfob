@@ -15,12 +15,10 @@
  * transition: see `chooseDisplayedPane`.
  */
 import { rememberPane, paneComposeLive, paneTermMode } from "../settings/preferences-store";
-import { setComposeDraft, setComposeLive } from "../session/compose-store";
-import { setTraceNote } from "../session/chat/trace-store";
-import { currentDaemonId, currentHerdSession } from "../computers/catalog-store";
+import { setComposeLive } from "../session/compose-store";
 import { getAppFrame } from "../../app/frame";
 import { setScreen } from "../../app/navigation-store";
-import { readStoredDraft } from "../session/drafts/state-drafts";
+import { applyComposeDraft } from "../session/drafts/compose-drafts";
 import { acknowledgePaneCompletion } from "../dashboard/catalog-store";
 import { handKeyboardToSession } from "../session/keyboard-handover";
 import {
@@ -43,6 +41,7 @@ export type PaneNavigation = {
 };
 
 export type OpenPanePorts = {
+  targetCurrent?(): boolean;
   currentLive(): LiveSession | null;
   currentIncarnation(): number;
   parkComposeView(): void;
@@ -122,6 +121,7 @@ function chooseDisplayedPane(paneId: string, ports: OpenPanePorts): PaneNavigati
 }
 
 export async function openPaneWithOwner(paneId: string, ports: OpenPanePorts): Promise<PaneNavigation | null> {
+  if (ports.targetCurrent?.() === false) return null;
   if (paneIsDisplayed(paneId, ports)) return chooseDisplayedPane(paneId, ports);
   const request = nextPaneNavigation();
   const session = ports.currentLive();
@@ -149,10 +149,14 @@ export async function openPaneWithOwner(paneId: string, ports: OpenPanePorts): P
     incarnation = transition.to;
   }
   if (!ownerIsCurrent()) return null;
+  if (ports.targetCurrent?.() === false) {
+    ports.commitView();
+    return null;
+  }
   // rememberPane publishes preferences: a subscriber completing a newer
   // openPane there must win; revalidate before touching the destination.
   rememberPane(paneId);
-  if (!ownerIsCurrent()) return null;
+  if (!ownerIsCurrent() || ports.targetCurrent?.() === false) return null;
   // Transfer source authority to the intended destination before publishing
   // it: only the screen (pane) and paneId this navigation is about to write
   // move, while phase and daemon stay the validated source owner's. The
@@ -179,9 +183,7 @@ export async function openPaneWithOwner(paneId: string, ports: OpenPanePorts): P
       resolved === "full" ? "full" : resolved === "agent" && ports.canEnterAgentChat(agent) ? "agent" : "guided";
     setFullTerminal(mode === "full");
     setAgentChat(mode === "agent");
-    const draft = readStoredDraft({ daemonId: currentDaemonId(), herdSession: currentHerdSession(), paneId, mode });
-    setComposeDraft(draft.text);
-    if (mode === "agent" && draft.error) setTraceNote(draft.error);
+    applyComposeDraft();
     const raised = noticesStore.get().notice?.scope;
     if (!raised || !noticeScopeIsCurrent(raised)) clearNotice();
     acknowledgePaneCompletion(paneId);

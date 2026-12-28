@@ -223,7 +223,7 @@ export function AgentCompose() {
     field.addEventListener("paste", acceptComposePaste, { signal });
     field.addEventListener("keydown", event => {
       if (pageAgentStreamFromField(event, field)) return;
-      if (event.isComposing || composeIME() || event.key !== "Enter" || event.shiftKey) return;
+      if (event.isComposing || event.keyCode === 229 || composeIME() || event.key !== "Enter" || event.shiftKey) return;
       if (returnAddsNewline(event, !hardwareKeyboard())) return;
       event.preventDefault();
       void submitAgentMessage();
