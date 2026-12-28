@@ -15,7 +15,8 @@ bash deploy/dorm/release-files.sh verify "dist/dorm/$release"
 
 `dist/dorm/<release>/` 含 Apple Silicon、Linux amd64 和 Linux arm64 三个目标，
 以及版本、源码提交、许可和 SHA-256 清单。将整个目录同步至同一提交的发布 Mac，
-使用项目固定的签名身份签名并重新校验，保留签名后的目录与清单。
+团队渠道使用 Ad-hoc 签名和固定标识 `com.pairfob.daemon`，重新校验后保留目录与清单。
+这种签名只验证完整性，不证明发布者身份，升级后可能需要重新授权。上游签名流程不变。
 
 ```bash
 bash deploy/dorm/sign-release.sh sign "$release"
