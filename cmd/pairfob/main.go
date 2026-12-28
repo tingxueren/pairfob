@@ -22,6 +22,9 @@ import (
 )
 
 func main() {
+	if dormRelease != "" {
+		configureDorm()
+	}
 	if len(os.Args) == 2 && os.Args[1] == "workspace-read-helper" {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
@@ -141,10 +144,13 @@ func runDaemon(store *state.Store, sock string) error {
 	// The phone shows balances as soon as it connects: warm the account cache
 	// when its session is established instead of on the first quota request.
 	eng.QuotaPrefetch = true
-	updater := newRemoteUpdater(store.Dir)
-	eng.Updater = updater
-	if getenv("PAIRFOB_MACHINE_LINK", "1") != "0" {
-		eng.Machines = newMachineLinkService(rt, store.Dir, machineInstallFromEnv(), log.Printf)
+	var updater *remoteUpdater
+	if dormRelease == "" {
+		updater = newRemoteUpdater(store.Dir)
+		eng.Updater = updater
+		if getenv("PAIRFOB_MACHINE_LINK", "1") != "0" {
+			eng.Machines = newMachineLinkService(rt, store.Dir, machineInstallFromEnv(), log.Printf)
+		}
 	}
 	if getenv("PAIRFOB_P2P", "1") != "0" {
 		eng.Direct = newWebRTCAcceptor()
@@ -198,7 +204,9 @@ func runDaemon(store *state.Store, sock string) error {
 	}
 	updateCtx, updateCancel := context.WithCancel(context.Background())
 	defer updateCancel()
-	go newAutoUpdater(eng, updater, store.Dir, logger).Run(updateCtx)
+	if updater != nil {
+		go newAutoUpdater(eng, updater, store.Dir, logger).Run(updateCtx)
+	}
 	var desktopChanged chan struct{}
 	if eng.Desktop != nil && remotedesktop.StandbySupported() {
 		desktopChanged = make(chan struct{}, 1)

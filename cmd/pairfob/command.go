@@ -44,6 +44,21 @@ func runCommand(args []string, sock string) error {
 	if len(args) == 0 {
 		return errors.New(commandUsage)
 	}
+	if dormRelease != "" {
+		switch args[0] {
+		case "help", "-h", "--help":
+			fmt.Printf("Pairfob Dorm %s\n手机配对：pairfob pair\n诊断：pairfob doctor\n服务：pairfob service status|start|restart|stop|uninstall\n升级：重新运行 Dorm 安装脚本\n", dormRelease)
+			return nil
+		case "dorm-install":
+			return installDorm(args[1:], sock)
+		case "update", "machine", "machines":
+			return errors.New("Dorm 版请在目标机器重新运行 Dorm 安装脚本，不使用上游下载渠道")
+		case "service":
+			if len(args) == 2 {
+				return dormService(args[1], sock)
+			}
+		}
+	}
 	switch args[0] {
 	case "agent-hook":
 		return agentHook(args[1:], os.Stdin)
