@@ -7,8 +7,9 @@ export function parseListSort(raw: string | null | undefined): ListSort {
 }
 /** Only the core adapter's machine-qualified workspace identity marks a remote. */
 export function remoteMachine(agent: ListEntry): string {
-  const match = /^machine:([^:]+)(?::space:.+)?$/.exec(agent.workspaceId ?? "");
+  const match = /^machine:([\w.-]{1,64})(?::space:[\w.-]{1,64}|:cwd:[0-9a-f]{16})?$/.exec(agent.workspaceId ?? "");
   if (!match || !agent.terminalId?.startsWith(match[1] + "/")) return "";
+  if (!/^[\w.-]{1,64}$/.test(agent.terminalId.slice(match[1].length + 1))) return "";
   return match[1];
 }
 export function visibleListAgents<T extends ListEntry>(agents: readonly T[], policy: ListPolicy = {}): readonly T[] {

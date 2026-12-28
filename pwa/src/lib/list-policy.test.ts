@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { groupAgents, type AgentCard } from "./ranking";
-import { parseListSort, remoteMachine, visibleListAgents } from "./list-policy";
+import { parseListSort, projectName, remoteMachine, visibleListAgents } from "./list-policy";
 const pane = (id: string, title: string, machine = ""): AgentCard => ({
   paneId: id, workspaceId: machine ? `machine:${machine}:space:${id}` : `core:space:${id}`,
   terminalId: machine ? `${machine}/t1` : "t1", workspaceLabel: machine ? `${machine} · ${title}` : title,
@@ -23,4 +23,27 @@ test("plain labels and terminal ids cannot hide a local or legacy Herdr workspac
   expect(remoteMachine(agents[1])).toBe("nerd");
   expect(visibleListAgents(agents)).toBe(agents);
   expect(parseListSort("invalid")).toBe("recent");
+});
+test("Core cwd fallback projects keep remote badges, names, ordering and visibility", () => {
+  const local = { ...pane("local", "Zebra"), workspaceId: "core:cwd:0123456789abcdef" };
+  const remote = { ...pane("remote", "Alpha", "build-box"), workspaceId: "machine:build-box:cwd:0123456789abcdef" };
+  expect(remoteMachine({ ...remote, workspaceId: "machine:build-box" })).toBe("build-box");
+  expect(remoteMachine(remote)).toBe("build-box");
+  expect(projectName(remote.workspaceLabel, remoteMachine(remote))).toBe("Alpha");
+  const groups = groupAgents([remote, local], "space", {}, {}, { listSort: "name" });
+  expect(groups.map(group => group.id)).toEqual([local.workspaceId, remote.workspaceId]);
+  expect(visibleListAgents([remote, local], { showRemote: false })).toEqual([local]);
+});
+test("only canonical Core workspace ids with a matching terminal address are remote", () => {
+  const workspaceId = "machine:box:cwd:0123456789abcdef";
+  for (const terminalId of [undefined, "t1", "other/t1", "box2/t1", "box/", "box/nested/t1"]) {
+    expect(remoteMachine({ workspaceId, terminalId })).toBe("");
+  }
+  for (const invalid of [
+    "core:cwd:0123456789abcdef", "machine::cwd:0123456789abcdef", "machine:box:space:bad/id",
+    "machine:box:cwd:0123456789abcde", "machine:box:cwd:0123456789abcdeF",
+    "machine:box:cwd:0123456789abcdeg", `${workspaceId}0`, `${workspaceId}:extra`,
+  ]) {
+    expect(remoteMachine({ workspaceId: invalid, terminalId: "box/t1" })).toBe("");
+  }
 });
