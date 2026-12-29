@@ -13,6 +13,15 @@ async page => {
       await target.goto(`${origin}/qa/index.html?scene=guided&lang=zh`);
       await target.waitForFunction(() => window.qa?.snapshot().ready);
       await target.evaluate(async () => {
+        const catalog = await import("/src/features/computers/catalog-store.ts");
+        const session = catalog.liveSession();
+        const diagnostics = await import("/src/lib/protocol/connection-diagnostics.ts");
+        const machine_no = diagnostics.diagnosticMachine(catalog.currentDaemonId());
+        session.diagnosticContext = () => ({ machine_no, transport: "relay" });
+        const display = await import("/src/features/session/display-diagnostics.ts");
+        for (let sample = 0; sample < 10; sample++) display.noteDisplayDelay("guided_patch_slow", 120);
+        diagnostics.recordConnectionDiagnostic({ machine_no, event: "direct_failed", reason: "channel_timeout", relay_active: true });
+        diagnostics.recordConnectionDiagnostic({ machine_no: diagnostics.diagnosticMachine("fixture-secret"), event: "direct_ready" });
         const capabilities = await import("/src/features/operations/capabilities-store.ts");
         const store = await import("/src/features/session/session-store.ts");
         const view = await import("/src/features/session/guided/view.ts");
@@ -56,13 +65,6 @@ async page => {
         const gate = await import("/src/features/session/guided/send-gate.ts");
         const catalog = await import("/src/features/computers/catalog-store.ts");
         const session = catalog.liveSession();
-        const diagnostics = await import("/src/lib/protocol/connection-diagnostics.ts");
-        const machine_no = diagnostics.diagnosticMachine(catalog.currentDaemonId());
-        session.diagnosticContext = () => ({ machine_no, transport: "relay" });
-        const display = await import("/src/features/session/display-diagnostics.ts");
-        for (let sample = 0; sample < 10; sample++) display.noteDisplayDelay("guided_patch_slow", 120);
-        diagnostics.recordConnectionDiagnostic({ machine_no, event: "direct_failed", reason: "channel_timeout", relay_active: true });
-        diagnostics.recordConnectionDiagnostic({ machine_no: diagnostics.diagnosticMachine("fixture-secret"), event: "direct_ready" });
         const original = session.paneRead.bind(session);
         session.paneRead = async (pane, lines, format) => {
           if (format !== "text") return original(pane, lines, format);
