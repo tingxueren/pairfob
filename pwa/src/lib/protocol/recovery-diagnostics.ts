@@ -1,18 +1,23 @@
-import { recordConnectionDiagnostic } from "./connection-diagnostics";
+import { diagnosticMachine, recordConnectionDiagnostic } from "./connection-diagnostics";
 
-export type RecoveryClock = () => { recovery_id?: number; recovery_elapsed_ms?: number };
+export type RecoveryClock = () => { machine_no?: number; recovery_id?: number; recovery_elapsed_ms?: number };
 let nextRecovery = Date.now();
 
 /** One logical session's recovery, across old-path probe and relay retries. */
 export class RecoveryDiagnostics {
   private clock: RecoveryClock | undefined;
   private active = false;
+  private readonly machine: number | undefined;
+
+  constructor(daemonId?: string) {
+    this.machine = daemonId ? diagnosticMachine(daemonId) : undefined;
+  }
 
   start(): void {
     if (this.active) return;
     const id = ++nextRecovery;
     const started = performance.now();
-    this.clock = () => ({ recovery_id: id, recovery_elapsed_ms: Math.max(0, performance.now() - started) });
+    this.clock = () => ({ machine_no: this.machine, recovery_id: id, recovery_elapsed_ms: Math.max(0, performance.now() - started) });
     this.active = true;
     recordConnectionDiagnostic({ event: "recovery_start", ...this.clock() });
   }
@@ -21,7 +26,7 @@ export class RecoveryDiagnostics {
 
   /** A dial may survive hidden -> visible. Its stages use the current recovery;
    * connect_id still links stages belonging to that same underlying dial. */
-  current: RecoveryClock = () => this.clock?.() ?? {};
+  current: RecoveryClock = () => this.clock?.() ?? { machine_no: this.machine };
 
   ready(): void {
     if (!this.active) return;

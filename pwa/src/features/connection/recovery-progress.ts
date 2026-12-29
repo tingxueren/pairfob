@@ -24,9 +24,9 @@ export function noteRecoveryStep(
   if (active.isConnected() !== needsConnection) return;
   const seen = recorded.get(clock) ?? new Set<RecoveryStep>();
   if (seen.has(event)) return;
-  const { recovery_id, recovery_elapsed_ms } = clock();
+  const { machine_no, recovery_id, recovery_elapsed_ms } = clock();
   if (recovery_id === undefined || recovery_elapsed_ms === undefined) return;
   seen.add(event);
   recorded.set(clock, seen);
-  recordConnectionDiagnostic({ event, code, recovery_id, recovery_elapsed_ms });
+  recordConnectionDiagnostic({ event, code, machine_no, recovery_id, recovery_elapsed_ms });
 }

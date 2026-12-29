@@ -12,11 +12,11 @@ import { sendFlightReads, SessionTransport, type FlightRead, type SentRead } fro
 import type { SessionEvent } from "./session-types.ts";
 
 let nextConnectID = Date.now();
-export function connectionTrace(warm = false, recovery?: RecoveryClock): (event: string, code?: string) => void {
+export function connectionTrace(warm = false, recovery?: RecoveryClock): (event: string, code?: string, route_id?: string) => void {
   const connectID = ++nextConnectID;
   const started = performance.now();
-  const trace = (event: string, code?: string) => recordConnectionDiagnostic({
-    ...recovery?.(), event, code, transport: "relay", connect_id: connectID, elapsed_ms: performance.now() - started,
+  const trace = (event: string, code?: string, route_id?: string) => recordConnectionDiagnostic({
+    ...recovery?.(), event, code, route_id, transport: "relay", connect_id: connectID, elapsed_ms: performance.now() - started,
   });
   trace(warm ? "warmup_start" : "connect_start");
   return trace;
@@ -126,8 +126,7 @@ export class RelayDial {
       if (sent.length && error instanceof ProtocolError && error.code === "bad_message") style.readsAhead = false;
       throw error;
     });
-    const transport = new SessionTransport(this.socket, epoch.routeId, epoch.c2s, epoch.s2c, emit, sent);
-    transport.recoveryDiagnostic = recovery;
+    const transport = new SessionTransport(this.socket, epoch.routeId, epoch.c2s, epoch.s2c, emit, sent, undefined, recovery);
     try {
       // A fresh encrypted response is still required before enabling operations.
       await (sent[0]?.answer ?? transport.rpc("Ping", { t_ms: Date.now() }, 8_000));

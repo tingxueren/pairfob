@@ -1,5 +1,5 @@
 import { parseNetworkMode, type NetworkMode } from "../network-mode.ts";
-import { recordConnectionDiagnostic } from "./connection-diagnostics.ts";
+import { DirectDiagnostics } from "./direct-diagnostics";
 import {
   DIRECT_HEALTH_PING_MS,
   FOREGROUND_RECOVERY_MS,
@@ -96,7 +96,7 @@ export class DirectSessionDriver {
   prepareForRelay(): void {
     if (this.hidden || pageHidden() || this.host.stopped || !this.host.networkAvailable ||
         !this.host.options.p2p || this.host.networkMode === "relay" || typeof RTCPeerConnection === "undefined") return;
-    this.offerWarmup.start();
+    this.offerWarmup.start(new DirectDiagnostics(this.host.pair.daemonId));
   }
 
   cancelPreparedOffer(): void { this.offerWarmup.cancel(); }
@@ -342,10 +342,13 @@ export class DirectSessionDriver {
     this.lastRestartAt = Date.now();
     const controller = new AbortController();
     this.restartAbort = controller;
+    const started = performance.now();
     const attempt = { transport, promise: restartDirectSession(transport, channel, controller.signal) };
     this.restartAttempt = attempt;
     try {
-      return await attempt.promise;
+      const result = await attempt.promise;
+      transport.diagnose("direct_restart", { code: result, elapsed_ms: performance.now() - started });
+      return result;
     } finally {
       if (this.restartAbort === controller) this.restartAbort = null;
       if (this.restartAttempt === attempt) this.restartAttempt = null;
@@ -358,6 +361,7 @@ export class DirectSessionDriver {
           this.host.networkMode !== "relay" && !this.host.stopped && this.host.networkAvailable &&
           this.host.getTransport() === relay && relay.kind === "relay") {
         this.reportedUnsupported = true;
+        relay.diagnose("direct_failed", { reason: "unsupported" });
         this.host.observe({ result: "failed", extra: "unsupported" });
       }
       return;
@@ -405,10 +409,11 @@ export class DirectSessionDriver {
     let candidate: Awaited<ReturnType<typeof prepareDirectSession>> | null = null;
     let switchLease: TransportSwitchLease | null = null;
     const commit = { abandon: new AbortController(), standby: false };
-    const startedAt = performance.now();
+    const trace = this.offerWarmup.trace ?? new DirectDiagnostics(this.host.pair.daemonId);
+    trace.begin(relay.diagnosticContext(), this.directRetryAttempt);
     try {
       candidate = await prepareDirectSession(relay, this.host.pair, muxProtocolFromRelayURL(this.host.relayWS), controller.signal,
-        () => this.host.spendHello(), () => this.offerWarmup.take(controller.signal));
+        () => this.host.spendHello(), () => this.offerWarmup.take(controller.signal), trace);
       const iceGathering = candidate.iceGathering;
       if (this.host.stopped || this.host.getTransport() !== relay || !this.host.networkAvailable) {
         throw new DirectError("cancelled", "P2P 直连尝试已取消");
@@ -417,6 +422,7 @@ export class DirectSessionDriver {
       // the direct route once the computer has moved the session.
       switchLease = this.host.beginSwitch();
       this.commitAttempt = commit;
+      trace.advance("commit_probe_ms");
       const direct = await commitDirectSession(relay, candidate, (event) => this.host.emit(event), commit.abandon.signal);
       candidate = null;
       // The candidate answered first: the relay prepared beside it is not needed.
@@ -431,6 +437,7 @@ export class DirectSessionDriver {
       this.attachDirect(direct.transport);
       this.host.emit({ type: "connected" });
       this.host.emit({ type: "latency", rttMs: direct.rttMs, transport: "p2p" });
+      trace.finish("direct_ready", { probe_rtt_ms: direct.rttMs, reason: iceGathering });
       this.host.observe({ result: "connected", extra: iceGathering });
       this.clearDirectRetry();
       // If the commit reply was lost, direct Ping still proves the move but
@@ -439,9 +446,9 @@ export class DirectSessionDriver {
     } catch (error) {
       const diagnostic = directFailureDiagnostic(error);
       const candidates = error instanceof DirectError ? error.candidates : undefined;
-      recordConnectionDiagnostic({
-        event: "direct_failed", transport: "p2p", reason: diagnostic,
-        code: error instanceof ProtocolError ? error.code : undefined, elapsed_ms: performance.now() - startedAt,
+      trace.finish("direct_failed", {
+        reason: diagnostic, relay_active: this.host.getTransport() === relay && relay.active,
+        code: error instanceof ProtocolError ? error.code : undefined,
       });
       this.host.observe({
         result: diagnostic === "cancelled" ? "cancelled" : "failed",
@@ -466,6 +473,7 @@ export class DirectSessionDriver {
   private scheduleDirectRetry(relay: SessionTransport): void {
     if (!this.canAutoUpgrade(relay, false) || this.directRetryTimer !== null) return;
     const delay = directRetryDelay(this.directRetryAttempt++);
+    relay.diagnose("direct_retry", { retry_ms: delay, retry_no: this.directRetryAttempt });
     this.directRetryAt = Date.now() + delay;
     // A failure can settle just after hiding. Keep its deadline without waking
     // the hidden page; the next verified foreground arms the remaining delay.

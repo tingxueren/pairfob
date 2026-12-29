@@ -4,8 +4,7 @@ import { DesktopSettingsSection } from "../../features/remote-desktop/desktop-se
 import type { ConnectionRecord } from "../../features/connection/connection-store";
 import type { RuntimeRecord } from "../../features/connection/runtime-store";
 import { revokeSelf } from "../../features/operations/controller";
-import { selectNetworkMode } from "../../features/settings/actions";
-import { exportConnectionDiagnostics } from "../../features/settings/connection-diagnostics";
+import { exportConnectionDiagnostics, selectNetworkMode } from "../../features/settings/actions";
 import { DaemonUpdate } from "../../features/settings/daemon-update-view";
 import { t } from "../../lib/i18n";
 import { NETWORK_MODE_OPTIONS, type NetworkMode } from "../../lib/network-mode";

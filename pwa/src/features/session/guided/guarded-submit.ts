@@ -11,7 +11,7 @@ const GUARDED_PANE_READ_LINES = 80;
 const RETRYABLE_GUARDED_READ = new Set(["backpressure", "daemon_replaced", "disconnected", "reconnecting", "timeout", "unbound"]);
 
 export async function guardedSubmit(
-  session: Pick<LiveSession, "paneRead" | "sendText" | "sendKeys">,
+  session: Pick<LiveSession, "paneRead" | "sendText" | "sendKeys" | "diagnosticContext">,
   paneId: string,
   text: string,
   isActive: () => boolean,
@@ -42,6 +42,7 @@ export async function guardedSubmit(
   let readErrors = 0;
   let readCode: string | undefined;
   const record = (event: string, code?: string) => recordConnectionDiagnostic({
+    ...session.diagnosticContext?.(),
     event, phase, reason, code, elapsed_ms: performance.now() - started,
     submit_at: submitAt, hidden: globalThis.document?.hidden, baseline_ms: baselineMs,
     send_text_ms: textStarted === undefined ? undefined : (textAck ?? performance.now()) - textStarted,

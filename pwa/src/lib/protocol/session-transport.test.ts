@@ -1,6 +1,6 @@
 import { terminalLateCleanup } from "./terminal-late";
 import { connectionDiagnostics } from "./connection-diagnostics";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Direction, DIR_C, DIR_S } from "./aead.ts";
 import { DataFrameChannel } from "./data-channel.ts";
 import { DirectFrameAssembler } from "./direct-frame.ts";
@@ -539,6 +539,31 @@ describe("late TerminalOpen replies", () => {
 });
 
 describe("client deadline diagnostics", () => {
+  test("fast reads do not mask the next slow read; subsequent slow successes are sampled", async () => {
+    const { c2s, s2c, route } = keys();
+    const channel = new MockChannel();
+    const transport = openTransport(channel, c2s, s2c, route);
+    const opener = new Direction(new Uint8Array(32).fill(7), DIR_C);
+    const server = new Direction(new Uint8Array(32).fill(7), DIR_S);
+    let now = 100;
+    const clock = spyOn(performance, "now").mockImplementation(() => now);
+    const before = connectionDiagnostics().length;
+    try {
+      for (const delay of [30, 1100, 1200, 13_805]) {
+        const response = transport.rpc("PaneRead", {});
+        const request = JSON.parse(new TextDecoder().decode(opener.open(route, channel.fwd().at(-1)!.payload)));
+        now += delay;
+        channel.deliver({ version: 1, typ: Typ.FWD, flags: 0, routeId: route,
+          payload: server.seal(route, new TextEncoder().encode(JSON.stringify({ v: 1, id: request.id, ok: true, result: { text: "private" } }))),
+        });
+        await response;
+      }
+      const rows = connectionDiagnostics().slice(before);
+      expect(rows.map(row => row.elapsed_ms)).toEqual([30, 1100, 13_805]);
+      expect(JSON.stringify(rows)).not.toContain("private");
+    } finally { clock.mockRestore(); transport.close(); }
+  });
+
   test("a refusal preserves the operation but not the payload, error message or target", async () => {
     const { c2s, s2c, route } = keys();
     const channel = new MockChannel();

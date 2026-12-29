@@ -5,7 +5,7 @@ import { registerLivePath } from "./live-order";
 
 export const GUIDED_SCROLL_IDLE_MS = 1_500;
 
-type ScrollSession = Pick<LiveSession, "terminalOpen" | "terminalScroll" | "terminalClose">;
+type ScrollSession = Pick<LiveSession, "terminalOpen" | "terminalScroll" | "terminalClose" | "diagnosticContext">;
 
 export type GuidedScrollTarget = {
   current?: () => boolean;
@@ -141,7 +141,7 @@ export class GuidedScrollController {
     if (previous?.phase === phase && previous.code === code && previous.clientScroll === target.clientScroll
       && at - previous.at < GUIDED_SCROLL_IDLE_MS) return;
     this.lastFailure = { phase, code, clientScroll: target.clientScroll, at };
-    recordConnectionDiagnostic({ event: "guided_scroll_failed", phase, code, client_scroll: target.clientScroll });
+    recordConnectionDiagnostic({ ...target.session.diagnosticContext?.(), event: "guided_scroll_failed", phase, code, client_scroll: target.clientScroll });
   }
 
   private async ensureBridge(target: GuidedScrollTarget): Promise<ActiveBridge | null> {

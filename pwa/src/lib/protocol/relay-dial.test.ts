@@ -6,6 +6,8 @@ import { RelayDial, type DialStyle } from "./relay-dial";
 import { FrameSocket } from "./frame-socket";
 import { createSessionCrypto, legacySessionCrypto, type SessionCrypto } from "./session-crypto";
 import { connectSession } from "./session-connect";
+import { RecoveryDiagnostics } from "./recovery-diagnostics";
+import { connectionDiagnostics } from "./connection-diagnostics";
 
 const URL_WS = "wss://pairfob.test/v2/ws";
 const READS = [{ op: "GetConfig", params: {} }, { op: "Snapshot", params: { session: null } }];
@@ -33,6 +35,26 @@ async function blockedAt(stage: HoldStage): Promise<SessionSocket> {
 const dial = (style?: DialStyle, budget?: HelloBudget) =>
   connectSession(URL_WS, socketPair, () => undefined, undefined, undefined, undefined, { reads: READS, style, budget })
     .then((connection) => { open.push(connection.transport); return connection; });
+
+test("the first flight, route and first read are scoped before queued replies arrive; fast polling is not logged", async () => {
+  const recovery = new RecoveryDiagnostics(socketPair.daemonId);
+  recovery.start();
+  const { recovery_id, machine_no } = recovery.current();
+  const connection = await connectSession(URL_WS, socketPair, () => undefined, undefined, undefined, recovery.current, { reads: READS });
+  open.push(connection.transport);
+  await Promise.all(connection.reads.map(read => read.answer));
+  await connection.transport.rpc("Snapshot", {});
+  const rows = connectionDiagnostics().filter(row => row.recovery_id === recovery_id);
+  expect(rows.every(row => row.machine_no === machine_no)).toBe(true);
+  const route = rows.find(row => row.event === "session_open")?.route_id;
+  expect(route).toHaveLength(32);
+  expect(rows.find(row => row.event === "session_ready")?.route_id).toBe(route);
+  const snapshots = rows.filter(row => row.event === "rpc_sample" && row.reason === "Snapshot");
+  expect(snapshots).toHaveLength(1);
+  expect(snapshots[0]).toMatchObject({ route_id: route, first_sample: true, crossed_background: false });
+  recovery.cancel();
+  expect(connection.transport.diagnosticContext()).toMatchObject({ machine_no, route_id: route });
+});
 
 test("the first flight carries HELLO, ATTACH and DeviceHello1 before the relay has answered", async () => {
   SessionSocket.hold = "bound";

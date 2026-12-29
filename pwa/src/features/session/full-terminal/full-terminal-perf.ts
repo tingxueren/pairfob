@@ -1,4 +1,5 @@
 import type { TerminalCommandPumpObserver, TerminalCommandQueueState } from "./full-terminal-command";
+import { noteDisplayDelay } from "../display-diagnostics";
 
 export const TERMINAL_PERF_DEBUG_KEY = "pairfob:terminalPerf";
 export const TERMINAL_PERF_EVENT = "pairfob:terminal-perf";
@@ -171,7 +172,7 @@ export class TerminalPerfTracker {
     },
   };
 
-  constructor(now: () => number = () => performance.now()) {
+  constructor(now: () => number = () => performance.now(), private readonly observeWrite?: typeof noteDisplayDelay) {
     this.now = now;
   }
 
@@ -255,6 +256,9 @@ export class TerminalPerfTracker {
     const now = this.now();
     for (const queuedAt of marker.input) this.inputToWrite.record(Math.max(0, now - queuedAt));
     for (const queuedAt of marker.scroll) this.scrollToWrite.record(Math.max(0, now - queuedAt));
+    this.observeWrite?.("terminal_write_slow", durationMs,
+      marker.input.length ? now - Math.min(...marker.input) : undefined,
+      marker.scroll.length ? now - Math.min(...marker.scroll) : undefined);
   }
 
   snapshot(reason = "snapshot"): TerminalPerfSnapshot {
@@ -342,4 +346,4 @@ export class TerminalPerfTracker {
   }
 }
 
-export const fullTerminalPerf = new TerminalPerfTracker();
+export const fullTerminalPerf = new TerminalPerfTracker(undefined, noteDisplayDelay);

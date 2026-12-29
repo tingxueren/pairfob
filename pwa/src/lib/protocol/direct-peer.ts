@@ -1,5 +1,6 @@
 import { b64url, hexToBytes } from "./bytes.ts";
-import { recordConnectionDiagnostic } from "./connection-diagnostics.ts";
+import { recordConnectionDiagnostic, type ConnectionDiagnostic } from "./connection-diagnostics.ts";
+import type { DirectCandidateSummary, DirectDiagnostics } from "./direct-diagnostics";
 import { DataFrameChannel } from "./data-channel.ts";
 import { ProtocolError } from "./errors.ts";
 import { directIceServers } from "./ice-servers.ts";
@@ -39,11 +40,7 @@ export type DirectFailureDiagnostic =
   | "probe"
   | "unknown";
 
-export type DirectCandidateSummary = {
-  host: number;
-  srflx: number;
-  relay: number;
-};
+export type { DirectCandidateSummary } from "./direct-diagnostics";
 
 export function summarizeDirectCandidates(sdp: string | undefined | null): DirectCandidateSummary {
   const summary: DirectCandidateSummary = { host: 0, srflx: 0, relay: 0 };
@@ -127,11 +124,12 @@ export function waitForDirectICE(
   signal?: AbortSignal,
   timeoutMs = DIRECT_NEGOTIATION_MS,
   pace = { settleMs: DIRECT_ICE_SETTLE_MS, localMs: DIRECT_ICE_LOCAL_MS },
+  scope?: Pick<ConnectionDiagnostic, "machine_no" | "attempt_no" | "route_id" | "recovery_id">,
 ): Promise<DirectICEGathering> {
   if (signal?.aborted) return Promise.reject(new DirectError("cancelled", "P2P 协商已取消"));
   const startedAt = performance.now();
   const gathered = (reason: string) =>
-    recordConnectionDiagnostic({ event: "ice_gathered", transport: "p2p", reason, elapsed_ms: performance.now() - startedAt });
+    recordConnectionDiagnostic({ ...scope, event: "ice_gathered", transport: "p2p", reason, elapsed_ms: performance.now() - startedAt });
   return new Promise((resolve, reject) => {
     let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -267,6 +265,7 @@ export function parseDirectRestartAnswer(value: unknown, expectedAttemptId: stri
 export async function createDirectRestartOffer(
   peer: RTCPeerConnection,
   signal?: AbortSignal,
+  scope?: Pick<ConnectionDiagnostic, "machine_no" | "route_id" | "recovery_id">,
 ): Promise<{ attemptId: string; sdp: string; apply(sdp: string): Promise<void> }> {
   const attemptId = newDirectAttemptId();
   try {
@@ -277,7 +276,7 @@ export async function createDirectRestartOffer(
     } catch (error) {
       throw asDirectError(error, "offer", "P2P restart offer 生成失败");
     }
-    await waitForDirectICE(peer, signal);
+    await waitForDirectICE(peer, signal, undefined, undefined, scope);
     const sdp = peer.localDescription?.sdp;
     if (!sdp || !validApplicationSDP(sdp)) throw new DirectError("offer", "P2P restart offer 无效");
     return {
@@ -297,7 +296,7 @@ export async function createDirectRestartOffer(
   }
 }
 
-export async function createDirectOffer(signal?: AbortSignal): Promise<DirectOffer> {
+export async function createDirectOffer(signal?: AbortSignal, trace?: DirectDiagnostics): Promise<DirectOffer> {
   if (typeof RTCPeerConnection === "undefined") throw new DirectError("unsupported", "当前浏览器不支持 WebRTC");
   const attemptId = newDirectAttemptId();
   let peer: RTCPeerConnection;
@@ -326,7 +325,7 @@ export async function createDirectOffer(signal?: AbortSignal): Promise<DirectOff
     } catch (error) {
       throw asDirectError(error, "offer", "P2P offer 生成失败");
     }
-    const iceGathering = await waitForDirectICE(peer, signal);
+    const iceGathering = await waitForDirectICE(peer, signal, undefined, undefined, trace?.scope);
     const sdp = peer.localDescription?.sdp;
     if (!sdp || sdp.length > MAX_SDP_BYTES) throw new DirectError("offer", "P2P offer 无效");
     const candidates = summarizeDirectCandidates(sdp);
@@ -348,12 +347,15 @@ export async function createDirectOffer(signal?: AbortSignal): Promise<DirectOff
         try {
           await peer.setRemoteDescription({ type: "answer", sdp: answer.sdp });
         } catch (error) {
+          trace?.inspect(peer, channel);
           throw asDirectError(error, "answer", "P2P answer 设置失败", currentCandidates);
         }
         try {
           await waitForOpen(channel, acceptSignal);
         } catch (error) {
           throw asDirectError(error, "channel_failed", "P2P DataChannel 建立失败", summarizeDirectCandidates(peer.localDescription?.sdp));
+        } finally {
+          trace?.inspect(peer, channel);
         }
         return new DataFrameChannel(channel, peer);
       },

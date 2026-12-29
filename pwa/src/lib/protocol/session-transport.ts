@@ -1,7 +1,7 @@
 import type { RecoveryClock } from "./recovery-diagnostics";
 import { recordConnectionDiagnostic, type ConnectionDetails } from "./connection-diagnostics.ts";
 import { Direction, AEAD_SEAL_OVERHEAD } from "./aead.ts";
-import { b64url } from "./bytes.ts";
+import { b64url, bytesToHex } from "./bytes.ts";
 import { DataFrameChannel } from "./data-channel.ts";
 import { decodeUTF8, HEADER_SIZE, Typ, type Frame } from "./envelope.ts";
 import { envelopeError, HEARTBEAT_MS, heartbeatPayload, requireHeartbeatPayload, sameBytes } from "./frame-socket.ts";
@@ -14,6 +14,7 @@ import { pageHidden, watchPageVisibility } from "./page-activity.ts";
 import { DIRECT_RESUME_GRACE_MS } from "./direct-retry-policy.ts";
 
 const MAX_IN_FLIGHT = 32;
+const FIRST_SAMPLES = new Set(["Ping", "Snapshot", "PaneRead", "GetConfig", "AgentTrace"]);
 /**
  * Bulk upload writes admitted at once, counting requests waiting for buffer
  * budget AND requests already sent. Well below MAX_IN_FLIGHT so interactive
@@ -54,6 +55,8 @@ type Pending = {
   deadline: number;
   /** `performance.now()` when the caller first waited; carried requests keep mine. */
   startedAt: number;
+  crossedBackground: boolean;
+  sentRoute: string;
   onLate?: (result: unknown) => void;
   /** Opt-in streamed read: true consumes a delta without extending its deadline. */
   onProgress?: (result: unknown) => boolean;
@@ -83,6 +86,7 @@ export type FlightRead = { op: string; params: unknown };
 /** A read already on the wire; the transport built on its epoch adopts it. */
 export type SentRead = FlightRead & {
   id: string;
+  sentAt?: number;
   answer: Promise<unknown>;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -109,13 +113,14 @@ export function sendFlightReads(
 ): SentRead[] {
   return reads.map((read) => {
     const { id, plaintext } = encodeRequest(read.op, read.params);
+    const sentAt = performance.now();
     channel.send({ version: 1, typ: Typ.FWD, flags: 0, routeId: epoch.routeId, payload: epoch.c2s.seal(epoch.routeId, plaintext) });
     let resolve!: (value: unknown) => void;
     let reject!: (error: Error) => void;
     const answer = new Promise<unknown>((res, rej) => { resolve = res; reject = rej; });
     // Nobody may be waiting for a read that was sent ahead.
     answer.catch(() => undefined);
-    return { ...read, id, answer, resolve, reject };
+    return { ...read, id, sentAt, answer, resolve, reject };
   });
 }
 
@@ -138,7 +143,8 @@ export class SessionTransport {
   private heartbeatCounter = 0n;
   private expectedPong: Uint8Array | null = null;
   private expectedPongAt = 0;
-  recoveryDiagnostic: RecoveryClock | undefined;
+  private readonly route: string;
+  private readonly samples = new Map<string, { recovery?: number; slowAt?: number }>();
   private stopped = false;
   private hidden = pageHidden();
   private resumeUntil = 0;
@@ -163,7 +169,9 @@ export class SessionTransport {
     private readonly emit: (event: SessionEvent) => void,
     sent: readonly SentRead[] = [],
     carried?: CarriedRequests,
+    readonly recoveryDiagnostic?: RecoveryClock,
   ) {
+    this.route = bytesToHex(routeId);
     channel.onDiagnostic?.((details) => this.diagnose("transport_closed", details));
     // Before taking the channel, which may already hold their answers; and
     // before the record, whose pending count then says how many were carried.
@@ -205,6 +213,7 @@ export class SessionTransport {
     if (this.resumeTimer !== null) clearTimeout(this.resumeTimer);
     this.resumeTimer = null;
     if (hidden) {
+      for (const request of this.pending.values()) request.crossedBackground = true;
       this.directChannel()?.pauseIceWatch("page");
     } else if (wasHidden) {
       // Preserve the outstanding PING so a queued PONG is still validated.
@@ -225,6 +234,7 @@ export class SessionTransport {
   }
 
   get kind(): FrameChannelKind { return this.channel.kind; }
+  get active(): boolean { return !this.stopped; }
 
   directChannel(): DataFrameChannel | null {
     return this.channel instanceof DataFrameChannel ? this.channel : null;
@@ -239,7 +249,8 @@ export class SessionTransport {
     const timeout = readTimeoutMs(read.op);
     const entry: Pending = {
       op: read.op, resolve: read.resolve, reject: read.reject, bulk: false, counted: false, abort: new AbortController(),
-      deadline: performance.now() + timeout, sent: true, startedAt: performance.now(),
+      deadline: performance.now() + timeout, sent: true, startedAt: read.sentAt ?? performance.now(),
+      crossedBackground: this.hidden, sentRoute: this.route,
       timer: globalThis.setTimeout(() => this.expireRPC(read.id, entry, read.op), timeout),
     };
     this.pending.set(read.id, entry);
@@ -300,7 +311,7 @@ export class SessionTransport {
       const abort = new AbortController();
       const entry: Pending = {
         op, resolve, reject, bulk, counted: bulk, abort, deadline: performance.now() + timeoutMs, onLate, sent: false,
-        startedAt: performance.now(), onProgress,
+        startedAt: performance.now(), onProgress, crossedBackground: this.hidden, sentRoute: this.route,
         timer: globalThis.setTimeout(() => this.expireRPC(id, entry, op, onLate), timeoutMs),
       };
       this.bulkActive += bulk ? 1 : 0;
@@ -323,7 +334,7 @@ export class SessionTransport {
     // The only local record of a path stall: the computer may still answer PING
     // while this read went unanswered, which is exactly the case the heartbeat
     // cannot see. `pending_rpcs` is what remained stuck beside it.
-    this.diagnose("rpc_timeout", { code: "timeout", reason: op, elapsed_ms: performance.now() - entry.startedAt });
+    this.diagnose("rpc_timeout", { code: "timeout", ...this.rpcTiming(entry) });
     entry.reject(new ProtocolError("timeout", `${op} 响应超时；写操作不会自动重试`));
   }
 
@@ -518,16 +529,17 @@ export class SessionTransport {
       pending.abort.abort();
       this.releaseBulk(pending);
       this.dropLate(message.id);
-      if (message.ok) pending.resolve(message.result);
-      else {
+      if (message.ok) {
+        pending.resolve(message.result);
+        this.sampleRPC(pending);
+      } else {
         const { code } = message.error;
         pending.reject(new ProtocolError(code, message.error.message));
         const at = performance.now();
         const previous = this.lastRefusal;
         if (previous?.op !== pending.op || previous.code !== code || at - previous.at >= 1500) {
           this.lastRefusal = { op: pending.op, code, at };
-          recordConnectionDiagnostic({ event: "rpc_refused", reason: pending.op, code, transport: this.kind,
-            hidden: this.hidden, pending_rpcs: this.pending.size, elapsed_ms: at - pending.startedAt });
+          this.diagnose("rpc_refused", { code, ...this.rpcTiming(pending) });
         }
       }
     } catch (error) {
@@ -571,10 +583,32 @@ export class SessionTransport {
     }
   }
 
-  diagnose(event: string, details: ConnectionDetails & { code?: string; elapsed_ms?: number } = {}): void {
+  private rpcTiming(request: Pending) {
+    return { reason: request.op, elapsed_ms: performance.now() - request.startedAt, crossed_background: request.crossedBackground,
+      relay_route_id: request.sentRoute !== this.route ? request.sentRoute : undefined };
+  }
+
+  private sampleRPC(request: Pending): void {
+    if (request.crossedBackground || this.hidden) return;
+    const now = performance.now();
+    const timed = FIRST_SAMPLES.has(request.op);
+    const slow = now - request.startedAt >= 1000;
+    if (!timed && !slow) return;
+    const previous = this.samples.get(request.op);
+    const recovery = this.recoveryDiagnostic?.().recovery_id;
+    const first = timed && (!previous || previous.recovery !== recovery);
+    if (!first && (!slow || now - (previous?.slowAt ?? -Infinity) < 15_000)) return;
+    this.samples.set(request.op, { recovery, slowAt: slow ? now : previous?.slowAt });
+    this.diagnose("rpc_sample", { ...this.rpcTiming(request), first_sample: first });
+  }
+
+  diagnosticContext() {
+    return { ...this.recoveryDiagnostic?.(), route_id: this.route, transport: this.kind };
+  }
+
+  diagnose(event: string, details: ConnectionDetails & { code?: string; elapsed_ms?: number; first_sample?: boolean; retry_ms?: number; retry_no?: number } = {}): void {
     recordConnectionDiagnostic({
-      ...this.recoveryDiagnostic?.(), event, route_id: Array.from(this.routeId, (byte) => byte.toString(16).padStart(2, "0")).join(""),
-      transport: this.kind, hidden: this.hidden, pending_rpcs: this.pending.size,
+      ...this.diagnosticContext(), event, hidden: this.hidden, pending_rpcs: this.pending.size,
       pong_wait_ms: this.expectedPong ? Math.max(0, performance.now() - this.expectedPongAt) : 0,
       ...this.channel.diagnosticState?.(), ...details,
     });

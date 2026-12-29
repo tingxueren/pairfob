@@ -129,8 +129,9 @@ export type SessionOptions = {
 };
 
 class ReconnectingSession implements LiveSession {
-  private readonly recovery = new RecoveryDiagnostics();
-  connectionRecovery = this.recovery.context;
+  private readonly recovery: RecoveryDiagnostics;
+  connectionRecovery = () => this.recovery.context();
+  diagnosticContext = () => this.transport?.diagnosticContext() ?? this.recovery.current();
   private transport: SessionTransport | null = null;
   private listeners = new Set<(event: SessionEvent) => void>();
   private stopped = false;
@@ -190,6 +191,7 @@ class ReconnectingSession implements LiveSession {
     private readonly pair: PairResult,
     private readonly options: SessionOptions,
   ) {
+    this.recovery = new RecoveryDiagnostics(pair.daemonId);
     this.networkMode = parseNetworkMode(options.networkMode);
     this.relayWarmup = new RelayWarmup(relayWS, () => this.recovery.current,
       { relayWS, pair, style: this.dialStyle, budget: this.hellos });
@@ -207,7 +209,6 @@ class ReconnectingSession implements LiveSession {
       get networkMode() { return session.networkMode; },
       getTransport: () => session.transport,
       setTransport: (transport) => {
-        transport.recoveryDiagnostic = session.recovery.context();
         session.transport = transport;
         session.firstReads.drop();
         session.uploadV2 = false;
@@ -278,6 +279,7 @@ class ReconnectingSession implements LiveSession {
 
   switchTransport = async (target: NetworkMode): Promise<void> => {
     this.networkMode = target;
+    this.transport?.diagnose("network_mode", { reason: target });
     await this.direct.switchTransport(target);
   };
   reconnectNow = (reason: ReconnectReason = "probe"): void => {
@@ -290,7 +292,6 @@ class ReconnectingSession implements LiveSession {
       return;
     }
     if (!pageHidden()) this.recovery.start();
-    if (this.transport) this.transport.recoveryDiagnostic = this.recovery.context();
     if (this.transport) {
       // The reads the screen issues once the probe answers leave with it.
       if (this.direct.probe(this.transport, reason)) this.firstReads.send(this.transport, this.herdSessionName);
@@ -682,8 +683,8 @@ class ReconnectingSession implements LiveSession {
       transport.close();
       return;
     }
-    transport.recoveryDiagnostic = this.recovery.context();
     this.transport = transport;
+    transport.diagnose("network_mode", { reason: this.networkMode });
     this.firstReads.hold(transport, reads);
     this.reconnectBackoff.connected();
     this.lastConnectCode = "";

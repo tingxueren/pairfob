@@ -2,7 +2,9 @@ import { preparedPushConfig, rememberPushConfig, type PushConfig } from "./push-
 import { computerSubscription, preparePushRegistration, subscribeComputer } from "./push-registrations";
 export { selectNetworkMode } from "./network-preference";
 import { currentScreen, goToScreen } from "../../app/navigation-store";
-import { liveSession } from "../computers/catalog-store";
+import { computers, currentDaemonId, liveSession } from "../computers/catalog-store";
+import { diagnosticMachine } from "../../lib/protocol/connection-diagnostics";
+import { downloadConnectionDiagnostics } from "./connection-diagnostics";
 import { openPaneId } from "../session/session-store";
 import { commitView } from "../../app/host";
 import {
@@ -39,6 +41,14 @@ export function settingsReadStillOwned(request: number, session: object | null):
 
 export function sessionStillOwned(session: object | null): boolean {
   return session !== null && liveSession() === session;
+}
+
+export function exportConnectionDiagnostics(): Promise<void> {
+  return downloadConnectionDiagnostics({
+    selected: diagnosticMachine(currentDaemonId() ?? ""),
+    order: computers().map(pair => diagnosticMachine(pair.daemonId)),
+    transport: liveSession()?.diagnosticContext?.().transport,
+  });
 }
 
 /** Open Settings on one of its pages (the overview unless asked otherwise). */

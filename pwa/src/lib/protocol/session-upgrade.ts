@@ -1,5 +1,6 @@
 import { bytesToHex } from "./bytes.ts";
 import { DataFrameChannel } from "./data-channel.ts";
+import type { DirectDiagnostics } from "./direct-diagnostics";
 import {
   DirectError,
   asDirectError,
@@ -7,6 +8,7 @@ import {
   createDirectRestartOffer,
   parseDirectAnswer,
   parseDirectRestartAnswer,
+  summarizeDirectCandidates,
   type DirectICEGathering,
   type DirectOffer,
 } from "./direct-peer.ts";
@@ -48,16 +50,19 @@ export async function prepareDirectSession(
   signal?: AbortSignal,
   onHello?: () => void,
   takePreparedOffer?: () => Promise<DirectOffer> | undefined,
+  trace?: DirectDiagnostics,
 ): Promise<PreparedDirectSession> {
   if (relay.kind !== "relay") throw new ProtocolError("conflict", "当前会话已是 P2P");
-  const offer = await (takePreparedOffer?.() ?? createDirectOffer(signal));
+  const offer = await (takePreparedOffer?.() ?? createDirectOffer(signal, trace));
   try {
     if (signal?.aborted) throw new DirectError("cancelled", "P2P 协商已取消");
     let rawAnswer: unknown;
     try {
+      const sdp = offer.sdp;
+      trace?.offered(summarizeDirectCandidates(sdp));
       rawAnswer = await relay.rpc("TransportOffer", {
         attempt_id: offer.attemptId,
-        sdp: offer.sdp,
+        sdp,
       }, OFFER_RPC_TIMEOUT_MS);
     } catch (error) {
       if (signal?.aborted) {
@@ -71,7 +76,9 @@ export async function prepareDirectSession(
     } catch (error) {
       throw asDirectError(error, "answer", "P2P answer 格式错误");
     }
+    trace?.answered(bytesToHex(answer.routeId), summarizeDirectCandidates(answer.sdp));
     const channel = await offer.accept(answer, signal);
+    trace?.advance("handshake_ms");
     let epoch: SessionEpoch;
     try {
       onHello?.();
@@ -128,6 +135,7 @@ export async function commitDirectSession(
     (event) => { if (active) emit(event); },
     [],
     carried,
+    relay.recoveryDiagnostic,
   );
   const startedAt = performance.now();
   // Carried requests reached the computer, which now answers on this route:
@@ -162,7 +170,7 @@ export async function restartDirectSession(
   if (transport.kind !== "p2p") return "failed";
   channel.pauseIceWatch();
   try {
-    const offer = await createDirectRestartOffer(channel.peerConnection(), signal);
+    const offer = await createDirectRestartOffer(channel.peerConnection(), signal, transport.diagnosticContext?.());
     let raw: unknown;
     try {
       raw = await transport.rpc("TransportRestart", {

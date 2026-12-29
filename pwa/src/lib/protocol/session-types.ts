@@ -85,6 +85,7 @@ export interface DeviceSummary {
 export type LiveSession = {
   desktop?: () => import("./remote-desktop").DesktopRPC;
   connectionRecovery?: () => RecoveryClock | undefined;
+  diagnosticContext?: () => ReturnType<RecoveryClock> & { route_id?: string; transport?: string };
   ping: (t: number) => Promise<unknown>;
   agentInspect?: (paneId: string) => Promise<AgentInspection>;
   agentQuota: (onProgress?: (report: QuotaReport) => void) => Promise<QuotaReport>;

@@ -258,7 +258,7 @@ function noteLocalScroll(phase: "arrow" | "boundary", direction: "up" | "down"):
   const now = performance.now();
   if (now - lastLocalScroll < GUIDED_SCROLL_IDLE_MS) return;
   lastLocalScroll = now;
-  recordConnectionDiagnostic({ event: "guided_local_scroll", client_scroll: true, phase, reason: direction });
+  recordConnectionDiagnostic({ ...liveSession()?.diagnosticContext?.(), event: "guided_local_scroll", client_scroll: true, phase, reason: direction });
 }
 
 export function sendGuidedTuiScroll(direction: "up" | "down", lines = 1, source: "wheel" | "page_key" = "wheel"): void {

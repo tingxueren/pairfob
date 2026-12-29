@@ -69,6 +69,7 @@ describe("atomic direct commit", () => {
     const calls: string[] = [];
     const relay = {
       kind: "relay",
+      recoveryDiagnostic: () => ({ machine_no: 12, recovery_id: 445 }),
       rpc: async (op: string, params: unknown) => {
         calls.push(op);
         const request = params as { attempt_id: string; route_id: string };
@@ -80,6 +81,8 @@ describe("atomic direct commit", () => {
     expect(calls).toEqual(["TransportCommit", "carryOut"]);
     expect(result.transport.kind).toBe("p2p");
     expect(result.rttMs).toBeGreaterThanOrEqual(0);
+    const opened = connectionDiagnostics().filter(record => record.event === "session_open").at(-1);
+    expect(opened).toMatchObject({ machine_no: 12, recovery_id: 445, transport: "p2p" });
     result.transport.close();
   });
 

@@ -52,6 +52,23 @@ Worker 看不到加密消息内容，不能用转发量判断是否按过 Enter�
 
 - 手机：不要先关标签页或清站点数据。打开设置 → 诊断 → 导出连接诊断。
   浏览器记录覆盖当前标签页最近 24 小时、至多 600 条，另有按小时计数。
+  先看同一份 JSON 开头的 `summary.machines[].findings`（中文摘要），再查 `records`。
+  `selected_machine_no` 是导出时所选电脑，`catalog_machine_order` 按本地配对目录顺序列出匿名编号，
+  不是主机名或设备 ID。刷新页面会重新编号，旧记录不强行合并。`unassigned` 含全局和旧版未归属事件。
+  摘要只统计保留的明细，不是全天成功率；时间为 UTC，`utc_offset_minutes` 是导出时当地偏移。
+
+  - `relay_dials` 按 `connect_id` 串联拨号各阶段，耗时均从开始拨号算起，含预热。
+    `attempts` 按 `attempt_no` 关联 ICE 预热、信令、数据通道和直连探测。`gather_ms` 可能与拨号重叠，
+    不要和 `elapsed_ms` 相加。`direct_ready` 才表示切换成功。`relay_active` 仅表示失败时仍持有
+    原 Relay，不能证明下一条消息可送达。必要时用 `relay_route_id` 和直连 `route_id` 对照电脑审计。
+    浏览器可能不提供候选对统计；缺字段不表示零，`effective_type` 只是网络质量估计，不证明使用了蜂窝网络。
+  - `disconnects` 查看后台时长、关闭码和未完成请求。`recoveries` 分开报告连接就绪、首份 Snapshot、
+    首次数据发布和可发送时间。`slowest_requests` 为前台成功 RPC 的端到端慢样本（至少 1 秒），
+    不是电脑执行时间。`guided_patch_slow`、`terminal_write_slow` 分别采样更新界面和写入终端的延迟；
+    `input_to_write_ms`、`scroll_to_write_ms` 是命令到下一次写入的间隔，不证明该帧是命令回显。
+  - `recent_errors` 看最近的请求拒绝、超时、发送和滚动失败。`last_daemon_build` 是 Pairfob 版本，
+    不是 Herdr 的版本；仅凭 `unsupported` 不能确定是版本问题。
+
   用 `submit_at`（Unix 毫秒）关联 `guided_start`、`guided_text_acked`、
   `guided_waiting`（等待期间的采样）及最终 `guided_sent/stalled/cancelled/failed`。
   `image_check` 是图片回显检查，`image_matched` 表示已确认折叠后的输入，

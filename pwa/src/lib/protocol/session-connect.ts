@@ -36,7 +36,7 @@ export async function connectSession(
     const connection = await dial.establish(context, emit, first.reads ?? [], recovery);
     transport = connection.transport;
     if (signal?.aborted) throw new ProtocolError("disconnected", "连接已取消");
-    trace("session_ready");
+    trace("session_ready", undefined, transport.diagnosticContext().route_id);
     return connection;
   } catch (error) {
     trace("connect_failed", error instanceof ProtocolError ? error.code : "error");

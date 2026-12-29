@@ -11,6 +11,41 @@ export type ConnectionDetails = {
 export type ConnectionDiagnostic = ConnectionDetails & {
   at: number;
   event: string;
+  machine_no?: number;
+  daemon_build?: string;
+  attempt_no?: number;
+  retry_no?: number;
+  retry_ms?: number;
+  relay_route_id?: string;
+  relay_active?: boolean;
+  effective_type?: string;
+  network_rtt_ms?: number;
+  online?: boolean;
+  offer_wait_ms?: number;
+  signal_ms?: number;
+  channel_ms?: number;
+  handshake_ms?: number;
+  commit_probe_ms?: number;
+  probe_rtt_ms?: number;
+  local_host?: number;
+  local_srflx?: number;
+  local_relay?: number;
+  remote_host?: number;
+  remote_srflx?: number;
+  remote_relay?: number;
+  pair_count?: number;
+  succeeded_pairs?: number;
+  requests_sent?: number;
+  requests_received?: number;
+  responses_received?: number;
+  selected_local?: string;
+  selected_remote?: string;
+  selected_protocol?: string;
+  ice_rtt_ms?: number;
+  first_sample?: boolean;
+  crossed_background?: boolean;
+  input_to_write_ms?: number;
+  scroll_to_write_ms?: number;
   route_id?: string;
   pwa_asset?: string;
   transport?: string;
@@ -76,6 +111,8 @@ const TOKENS = new Set((
   "connect_start warmup_start ws_open hello_sent route_bound hello_verified session_established session_ready connect_failed warmup_cancelled view_committed recovery_budget_exhausted " +
   "standby_ready unbound rate_limited " +
   "ice_gathered complete reflexive local partial ice_timeout " +
+  "direct_start direct_ready direct_retry direct_stats direct_restart host srflx prflx udp tcp slow-2g 2g 3g 4g " +
+  "runtime_config herdr fake network_mode auto rpc_sample TransportOffer TransportCommit TransportRestart guided_patch_slow terminal_write_slow herdr_offline partial_failure " +
   "direct_failed p2p_unavailable p2p_required unsupported unavailable offer signal answer channel_timeout channel_failed handshake commit probe unknown " +
   "transport_closed session_open session_close disconnect page_hidden page_visible probe_start probe_success probe_failed " +
   "local_close transport_upgrade foreground probe path read foreground_probe_failed path_probe_failed read_probe_failed " +
@@ -97,7 +134,13 @@ const TOKENS = new Set((
 // kept across a refresh onto a newer release. Never persist the full module URL.
 const asset = import.meta.url.split("/").at(-1) || "";
 const assetPattern = /^index-[A-Za-z0-9_-]{8,32}\.js$/;
-const pwaAsset = assetPattern.test(asset) ? asset : undefined;
+function entryAsset(): string | undefined {
+  if (assetPattern.test(asset)) return asset;
+  const script = globalThis.document?.querySelector?.('script[type="module"][src*="/index-"]')?.getAttribute("src");
+  const name = script?.split("/").at(-1);
+  return name && assetPattern.test(name) ? name : undefined;
+}
+const pwaAsset = entryAsset();
 let records: ConnectionDiagnostic[] = [];
 const counts = new Map<string, DiagnosticCount>();
 let loaded = false;
@@ -108,19 +151,30 @@ export function sanitizeConnectionDiagnostic(input: unknown, now: number): Conne
   const source = input as Record<string, unknown>;
   if (typeof source.at !== "number" || !Number.isFinite(source.at) || source.at < now - TTL || source.at > now + 60_000) return null;
   const out: Record<string, unknown> = { at: source.at };
-  for (const key of ["event", "reason", "transport", "code", "ice_state", "peer_state", "channel_state", "phase", "previous_phase", "last_read_code", "image_check"]) {
+  for (const key of ["event", "reason", "transport", "code", "ice_state", "peer_state", "channel_state", "phase", "previous_phase", "last_read_code", "image_check",
+    "effective_type", "selected_local", "selected_remote", "selected_protocol"]) {
     if (typeof source[key] === "string") out[key] = TOKENS.has(source[key]) ? source[key] : "other";
   }
   if (!out.event) return null;
   if (typeof source.pwa_asset === "string" && assetPattern.test(source.pwa_asset)) out.pwa_asset = source.pwa_asset;
+  if (typeof source.daemon_build === "string" && /^(dev|v?\d{1,6}\.\d{1,6}\.\d{1,6})$/.test(source.daemon_build)) out.daemon_build = source.daemon_build;
   if (typeof source.route_id === "string" && /^[a-f0-9]{32}$/.test(source.route_id)) out.route_id = source.route_id;
+  if (typeof source.relay_route_id === "string" && /^[a-f0-9]{32}$/.test(source.relay_route_id)) out.relay_route_id = source.relay_route_id;
+  for (const key of ["machine_no", "attempt_no"]) {
+    const value = source[key];
+    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value < 1e15) out[key] = value;
+  }
   for (const key of ["buffered_bytes", "ws_code", "pending_rpcs", "pong_wait_ms", "connect_id", "elapsed_ms", "recovery_id", "recovery_elapsed_ms",
+    "retry_no", "retry_ms", "network_rtt_ms", "offer_wait_ms", "signal_ms", "channel_ms", "handshake_ms", "commit_probe_ms", "probe_rtt_ms",
+    "local_host", "local_srflx", "local_relay", "remote_host", "remote_srflx", "remote_relay", "pair_count", "succeeded_pairs",
+    "requests_sent", "requests_received", "responses_received", "ice_rtt_ms", "input_to_write_ms", "scroll_to_write_ms",
     "submit_at", "baseline_ms", "send_text_ms", "echo_ms", "enter_ms", "first_change_ms", "max_read_ms",
     "stored_count", "usable_count", "invalid_count", "other_origin_count", "notification_id", "attachment_count", "echo_reads", "echo_read_errors"]) {
     const value = source[key];
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) out[key] = Math.round(value);
   }
-  for (const key of ["hidden", "ws_clean", "screen_changed", "image_marker_added", "client_scroll", "text_acked", "enter_attempted", "screen_truncated"]) {
+  for (const key of ["hidden", "ws_clean", "screen_changed", "image_marker_added", "client_scroll", "text_acked", "enter_attempted", "screen_truncated",
+    "relay_active", "online", "first_sample", "crossed_background"]) {
     if (typeof source[key] === "boolean") out[key] = source[key];
   }
   return out as ConnectionDiagnostic;
@@ -140,8 +194,7 @@ function sanitizeCount(input: unknown, now: number): DiagnosticCount | null {
   return row;
 }
 
-export function connectionDiagnostics(): ConnectionDiagnostic[] {
-  const now = Date.now();
+function refresh(now: number): void {
   if (!loaded) {
     loaded = true;
     try {
@@ -159,7 +212,32 @@ export function connectionDiagnostics(): ConnectionDiagnostic[] {
   }
   records = records.filter((record) => record.at >= now - TTL).slice(-LIMIT);
   for (const [key, row] of counts) if (row.hour < now - TTL) counts.delete(key);
+}
+
+export function connectionDiagnostics(): ConnectionDiagnostic[] {
+  refresh(Date.now());
   return records.map((record) => ({ ...record }));
+}
+
+const machines = new Map<string, number>();
+
+export function diagnosticMachine(daemonId: string): number | undefined {
+  if (!daemonId) return;
+  if (!machines.has(daemonId)) {
+    refresh(Date.now());
+    const used = new Set([...machines.values(), ...records.map(record => record.machine_no)]);
+    let next = 1;
+    while (used.has(next)) next++;
+    machines.set(daemonId, next);
+  }
+  return machines.get(daemonId);
+}
+
+function networkHint() {
+  try {
+    const browser = globalThis.navigator as Navigator & { connection?: { effectiveType?: string; rtt?: number } };
+    return { online: browser?.onLine, effective_type: browser?.connection?.effectiveType, network_rtt_ms: browser?.connection?.rtt };
+  } catch { return {}; }
 }
 
 function tally(record: ConnectionDiagnostic, now: number): void {
@@ -171,14 +249,15 @@ function tally(record: ConnectionDiagnostic, now: number): void {
 }
 
 export function diagnosticCounts(): DiagnosticCount[] {
-  connectionDiagnostics();
+  refresh(Date.now());
   return [...counts.values()].sort((a, b) => a.hour - b.hour || a.event.localeCompare(b.event)).map((row) => ({ ...row }));
 }
 
 export function recordConnectionDiagnostic(input: Omit<ConnectionDiagnostic, "at">): void {
   const now = Date.now();
-  connectionDiagnostics();
-  const record = sanitizeConnectionDiagnostic({ ...input, pwa_asset: pwaAsset, at: now }, now);
+  refresh(now);
+  const hint = ["direct_start", "disconnect", "network_lifecycle", "recovery_start"].includes(input.event) ? networkHint() : undefined;
+  const record = sanitizeConnectionDiagnostic({ ...input, ...hint, pwa_asset: pwaAsset, at: now }, now);
   if (!record) return;
   records.push(record);
   records = records.slice(-LIMIT);

@@ -1,6 +1,8 @@
 import { createDirectOffer, DirectError, type DirectOffer } from "./direct-peer.ts";
+import type { DirectDiagnostics } from "./direct-diagnostics";
 
 type Preparation = {
+  trace?: DirectDiagnostics;
   controller: AbortController;
   result: Promise<DirectOffer>;
   offer?: DirectOffer;
@@ -22,15 +24,18 @@ export class DirectOfferWarmup {
 
   constructor(private readonly create = createDirectOffer, private readonly network = browserNetwork()) {}
 
-  start(): void {
+  get trace(): DirectDiagnostics | undefined { return this.pending?.trace; }
+
+  start(trace?: DirectDiagnostics): void {
     if (this.pending) return;
     const controller = new AbortController();
     const changed = () => { if (this.pending === attempt) this.cancel(); };
     const attempt: Preparation = {
+      trace,
       controller,
       result: Promise.resolve().then(() => {
         if (controller.signal.aborted) throw new DirectError("cancelled", "P2P 协商已取消");
-        return this.create(controller.signal);
+        return this.create(controller.signal, trace);
       }).then(offer => {
         if (controller.signal.aborted) {
           offer.close();

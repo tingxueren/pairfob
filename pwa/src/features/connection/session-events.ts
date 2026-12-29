@@ -116,7 +116,7 @@ export function observeSessionEvent(
     if (!stillActive()) return;
     ports.startPolling();
     ports.commitView();
-    recordConnectionDiagnostic({ event: "view_committed" });
+    recordConnectionDiagnostic({ ...session.diagnosticContext?.(), event: "view_committed" });
     if (ports.documentVisible()) void ports.refreshRuntime();
     return;
   }

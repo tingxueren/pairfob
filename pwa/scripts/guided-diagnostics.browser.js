@@ -56,6 +56,13 @@ async page => {
         const gate = await import("/src/features/session/guided/send-gate.ts");
         const catalog = await import("/src/features/computers/catalog-store.ts");
         const session = catalog.liveSession();
+        const diagnostics = await import("/src/lib/protocol/connection-diagnostics.ts");
+        const machine_no = diagnostics.diagnosticMachine(catalog.currentDaemonId());
+        session.diagnosticContext = () => ({ machine_no, transport: "relay" });
+        const display = await import("/src/features/session/display-diagnostics.ts");
+        for (let sample = 0; sample < 10; sample++) display.noteDisplayDelay("guided_patch_slow", 120);
+        diagnostics.recordConnectionDiagnostic({ machine_no, event: "direct_failed", reason: "channel_timeout", relay_active: true });
+        diagnostics.recordConnectionDiagnostic({ machine_no: diagnostics.diagnosticMachine("fixture-secret"), event: "direct_ready" });
         const original = session.paneRead.bind(session);
         session.paneRead = async (pane, lines, format) => {
           if (format !== "text") return original(pane, lines, format);
@@ -77,12 +84,17 @@ async page => {
       const guard = sent[1].args[2];
       assert(sent[1].args[1].join() === "enter" && guard.intent === "submit" && guard.expected_signature === "c".repeat(64)
         && guard.expected_prompt === "› 模拟截图咨询\n\n  [Image #1]", "missing literal or signature");
+      await target.evaluate(async () => (await import("/src/features/settings/actions.ts")).openSettingsSection("connection"));
       const download = target.waitForEvent("download");
-      await target.evaluate(async () => (await import("/src/features/settings/connection-diagnostics.ts")).exportConnectionDiagnostics());
+      await press(target.getByRole("button", { name: "导出", exact: true }));
       const stream = await (await download).createReadStream();
       let raw = "";
       for await (const chunk of stream) raw += chunk.toString();
-      const records = JSON.parse(raw).records;
+      const { records, summary, current_transport } = JSON.parse(raw);
+      const selected = summary.machines.find(machine => machine.machine_no === summary.selected_machine_no);
+      assert(selected?.guarded_sent === 1 && current_transport === "relay", "missing active computer submit summary");
+      assert(selected.attempts.length === 1 && selected.findings.join().includes("Relay"), "mixed P2P attempts");
+      assert(selected.slow_display_samples === 1, "slow display samples missing or unbounded");
       assert(!/fixture-secret|模拟截图咨询|Image #1|c{64}/.test(raw), "content in diagnostic export");
       assert(records.some(record => record.event === "guided_local_scroll" && record.client_scroll), "no scroll evidence");
       assert(records.some(record => record.event === "guided_sent" && record.reason === "image_matched"

@@ -3,6 +3,7 @@ import { batch } from "../../../app/domain-publication";
 import { compositionPublicationHeld } from "../../../shared/model/domain-store";
 import { getAppFrame } from "../../../app/frame";
 import { liveSession } from "../../computers/catalog-store";
+import { noteDisplayDelay } from "../display-diagnostics";
 import { currentViewIncarnation } from "../drafts/state-drafts";
 import { composeFocused } from "../compose-store";
 import { isAgentChat, openPaneId, publishPaneBuffer, sessionStore, setPaneFollow, setPaneUnread, termSelect } from "../session-store";
@@ -161,6 +162,7 @@ export function patchSessionScreen(): SessionPatchOutcome {
     return "patched";
   }
   pendingPatches.delete(term);
+  const patchStarted = performance.now();
   const following = followingOutput(term);
   const left = term.scrollLeft;
   let top = term.scrollTop;
@@ -204,6 +206,7 @@ export function patchSessionScreen(): SessionPatchOutcome {
   if (!stillBound(bound, term)) return "deferred";
   if (!touchScrolling(term)) restoreTermScroll(term, { left, top, bottom: following });
   syncJump();
+  noteDisplayDelay("guided_patch_slow", performance.now() - patchStarted);
   return "patched";
 }
 

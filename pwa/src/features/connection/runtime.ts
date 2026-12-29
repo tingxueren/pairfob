@@ -16,6 +16,7 @@ import { parseRuntimeOperationsConfig } from "../../lib/operations";
 import { CONFIG_RPC_TIMEOUT_MS, ProtocolError, type LiveSession, type PairResult } from "../../lib/protocol/client";
 import { herdConfigIsCurrent, nextHerdConfigRequest } from "./generations";
 import { readRuntimeConfig } from "../../lib/protocol/runtime-config-read";
+import { recordConnectionDiagnostic } from "../../lib/protocol/connection-diagnostics";
 import { rememberPushConfig } from "../settings/push-config";
 
 export type RuntimeObservationPorts = {
@@ -132,6 +133,8 @@ export async function refreshHerdConfig(ports: RuntimeObservationPorts): Promise
     }
     const hostname = typeof config.hostname === "string" ? config.hostname : "";
     const runtimeKind = typeof config.runtime === "string" ? config.runtime : "";
+    recordConnectionDiagnostic({ ...session.diagnosticContext?.(), event: "runtime_config", reason: runtimeKind,
+      daemon_build: typeof config.build === "string" ? config.build : undefined, client_scroll: operations.capabilities.terminal_client_scroll });
     // Capture the credential owner before publishing. One batch: subscribers
     // see the accepted observation as one coherent update, never runtime
     // identity without its push flag or capabilities.
