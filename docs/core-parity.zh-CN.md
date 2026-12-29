@@ -19,7 +19,11 @@
 - 可选文档每两秒在后台独立连接刷新。慢远端、查询失败不会阻塞输入。
 - 完整终端使用独立 Core 连接；后台状态读取超时不再断开正在查看的终端。
   关闭终端、远端断流或打开失败时释放连接；关闭 runtime 会结束其全部终端连接。
-- Codex/Claude 使用 SessionStart/SessionEnd 启动钩子绑定原生会话 ID。
+- Claude Code 优先从本机交互进程的原生记录识别会话，校验进程代次、PID 域、
+  终端创建时间与前台任务。较旧 CLI 可用 SessionStart/SessionEnd 钩子，
+  从 Pairfob 启动本机 Claude 模板时会尝试安装；已禁用钩子时仍可启动终端。
+  旧版仅靠钩子绑定的 Claude 会话若无原生记录，升级后需要重新启动或 resume。
+- Codex 使用 SessionStart/SessionEnd 启动钩子绑定原生会话 ID。
   记录按 core ID、terminal、foreground PID 和进程出生时间隔离。
   启动时最多两秒只读等待 foreground 刷新，拒绝嵌套 agent 和错误继承 ID。
 - daemon journal 用可信 ID 提供对话、任务标题和步骤。runtime 的 HistoryQuery 仍不支持，daemon 提供对话 History RPC；没有可靠 ID 的旧运行会话保持未绑定，下次新建或 resume 后生效。

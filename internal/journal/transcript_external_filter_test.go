@@ -17,6 +17,21 @@ func TestExternalHarnessWrappersRemainOutOfChat(t *testing.T) {
 	}
 }
 
+func TestCodexCoreForwardsAreNotTypedPrompts(t *testing.T) {
+	forward := `<hc from="test-node/t3a">forwarded` + "\n" + `context</hc>`
+	for _, test := range []struct{ input, want string }{
+		{forward, ""},
+		{forward + `<hc from="t1">next</hc> question`, "question"},
+		{"Example: " + forward, "Example: " + forward},
+		{`<hc from="t1">unfinished`, `<hc from="t1">unfinished`},
+		{`<hc from="author">text</hc>`, `<hc from="author">text</hc>`},
+	} {
+		if got := visibleCodexUserText(test.input); got != test.want {
+			t.Fatalf("got %q, want %q", got, test.want)
+		}
+	}
+}
+
 func TestClaudeExternalWrappersKeepBodyExamples(t *testing.T) {
 	for _, input := range []string{"Explain this:\n<conversation_history>user example</conversation_history>", "Example:\n```xml\n<external_system_instructions>example</external_system_instructions>\n```", "<conversation_history>user example without a close"} {
 		if got := visibleClaudeUserText(input); got != input {

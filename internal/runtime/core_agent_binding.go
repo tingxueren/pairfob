@@ -53,6 +53,12 @@ func (c *Core) ReportAgentBinding(ctx context.Context, terminal string, report A
 		if t.Address != terminal || t.State != "live" {
 			return errors.New("core terminal changed")
 		}
+		if report.Agent == "claude" && t.CreatedMS != 0 {
+			if !coreClaudeSupported(h) {
+				return errors.New("Claude binding unavailable")
+			}
+			return reportClaudeBinding(ctx, conn, h, terminal, report, t.CreatedMS)
+		}
 		pid = coreBindingPID(t, report.Agent)
 		if pid > 0 && localHookDescendsFrom(ctx, pid, report.Agent) {
 			break
@@ -88,6 +94,10 @@ func (c *Core) applyCoreAgentBindings(ctx context.Context, h coreHello, ts []cor
 		if coreMachineOf(p.TerminalID) != "" {
 			continue
 		}
+		if p.AgentSession != nil {
+			p.AgentInstanceID = opaqueAgentInstanceID(h.CoreID+":"+p.TerminalID, p.AgentSession)
+			continue
+		}
 		path, err := coreBindingPath(h.CoreID, p.TerminalID)
 		if err != nil {
 			continue
@@ -97,7 +107,7 @@ func (c *Core) applyCoreAgentBindings(ctx context.Context, h coreHello, ts []cor
 			continue
 		}
 		t, ok := live[p.TerminalID]
-		if !ok || coreBindingPID(t, r.Agent) != r.ProcessID {
+		if !ok || (r.Agent == "claude" && t.CreatedMS != 0) || coreBindingPID(t, r.Agent) != r.ProcessID {
 			continue
 		}
 		birth, err := localProcessBirth(ctx, r.ProcessID)

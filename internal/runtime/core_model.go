@@ -33,6 +33,8 @@ type coreForeground struct {
 }
 
 type coreTerminal struct {
+	session          *AgentSessionRef
+	CreatedMS        uint64            `json:"created_ms"`
 	PID              int               `json:"pid"`
 	ProgramStartedMS uint64            `json:"program_started_ms"`
 	Address          string            `json:"address"`
@@ -249,6 +251,15 @@ func corePaneProjection(terminal coreTerminal, workspaceID string) Pane {
 	cwd := coreResolvedCwd(terminal)
 	if coreMachineOf(terminal.Address) == "" {
 		pane.Cwd = cwd
+		if terminal.session != nil {
+			pane.Agent = terminal.session.Agent
+			if pane.DisplayAgent == "" {
+				pane.DisplayAgent = "Claude Code"
+			}
+			pane.AgentSession = terminal.session
+			pane.AgentInstanceID = opaqueAgentInstanceID(pane.TerminalID, pane.AgentSession)
+			pane.HistoryAvailable = true
+		}
 	} else if cwd != "" {
 		// A remote path must never be read as a local root. It stays a display
 		// token; the daemon gates file capabilities separately.
@@ -333,24 +344,28 @@ var coreFeatureMethods = map[Feature][]string{
 	FeatureTranscript:           {"terminal.get", "terminal.list"},
 }
 
-func coreCapabilities(methods map[string]bool) map[Feature]Capability {
+func coreCapabilities(hello coreHello) map[Feature]Capability {
 	out := make(map[Feature]Capability, len(coreAllFeatures))
 	for _, feature := range coreAllFeatures {
 		required := coreFeatureMethods[feature]
 		available := len(required) > 0
 		for _, method := range required {
-			if !methods[method] {
+			if !hello.has(method) {
 				available = false
 				break
 			}
+		}
+		if feature == FeatureTranscript {
+			available = available && coreClaudeSupported(hello)
 		}
 		if available {
 			out[feature] = Capability{Available: true}
 			continue
 		}
 		reason := "unsupported by the terminal core"
-		if feature == FeatureHistory || feature == FeatureTranscript {
-			reason = "the terminal core has no agent transcript binding"
+		if feature == FeatureHistory {
+			// Like Herdr, the runtime binds transcripts and the daemon reads them.
+			reason = "history is served by the daemon journal"
 		}
 		out[feature] = Capability{Reason: reason}
 	}

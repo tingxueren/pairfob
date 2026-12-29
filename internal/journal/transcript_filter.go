@@ -31,6 +31,8 @@ var codexInjectedTags = []string{
 // Match only its generated wrapper; ordinary user markup remains visible.
 var codexImageReference = regexp.MustCompile(`^<image name=\[Image #[0-9]+\] path="[^"\r\n]+">\s*</image>\s*`)
 
+var codexCoreForward = regexp.MustCompile(`^<hc from="(?:[A-Za-z0-9._-]{1,64}/)?t[a-z0-9]{1,63}">`)
+
 // In the transcript the same wrapper is three content items: the opening
 // reference, the image itself, then the closing tag on its own.
 var codexImageOpen = regexp.MustCompile(`^<image name=\[Image #[0-9]+\] path="[^"\r\n]+">$`)
@@ -109,6 +111,12 @@ func visibleCodexUserText(text string) string {
 	rest := text
 	for {
 		rest = strings.TrimLeft(rest, " \t\r\n")
+		if opening := codexCoreForward.FindStringIndex(rest); opening != nil {
+			if body, after, complete := strings.Cut(rest[opening[1]:], "</hc>"); complete && !strings.Contains(body, "<hc ") {
+				rest = after
+				continue
+			}
+		}
 		// /review re-injects the reviewer's output as a synthetic user action.
 		// Keep ordinary user-authored XML; only this generated context matches.
 		if body, ok := leadingTaggedBody(rest, "user_action"); ok && strings.HasPrefix(strings.TrimSpace(body), "<context>User initiated a review task.") {
@@ -233,11 +241,41 @@ func withoutClaudeTeammateWrapper(text string) (string, bool) {
 	return text, dropped
 }
 
+// Launchers put their own context before the typed prompt. Only consume
+// complete leading blocks. Generic context/user_message tags have meaning
+// only inside a browser envelope, never in an ordinary typed message.
+func claudeLauncherPrompt(text string) string {
+	for {
+		rest, ok := withoutLeadingBlock(text, []string{"orchestrator_handoff", "aona_context", "sidebar_context"})
+		if !ok {
+			break
+		}
+		text = strings.TrimSpace(rest)
+	}
+	rest, ok := withoutLeadingBlock(text, []string{"browser_state"})
+	if !ok {
+		return text
+	}
+	for {
+		after, ok := withoutLeadingBlock(rest, []string{"context"})
+		if !ok {
+			break
+		}
+		rest = after
+	}
+	if prompt, ok := leadingTaggedBody(rest, "user_message"); ok {
+		after, _ := withoutLeadingBlock(rest, []string{"user_message"})
+		return strings.TrimSpace(prompt + after)
+	}
+	return strings.TrimSpace(rest)
+}
+
 // claudeUserEvent classifies one Claude Code user text as a typed prompt, a
 // slash or shell command in its typed form, or the interrupt notice Claude
 // Code records in place of a prompt. ok is false when nothing user-facing
 // remains after injected context is dropped.
 func claudeUserEvent(text string) (Event, bool) {
+	text = claudeLauncherPrompt(text)
 	// Claude Code writes a command as a record made only of these tags; the
 	// same tags inside a typed prompt are the user's text.
 	if startsWithTag(text, "command-name", "command-message", "command-args") {

@@ -19,6 +19,7 @@ type Core struct {
 	appDocLoading bool
 	command       string
 	dial          coreDial
+	hookBinary    string
 
 	opMu sync.Mutex
 
@@ -128,7 +129,7 @@ func (c *Core) Describe(ctx context.Context, session SessionRef) (Descriptor, er
 	} else {
 		descriptor.AgentKinds = coreAgentKinds(templates)
 	}
-	descriptor.Capabilities = coreCapabilities(hello.Methods)
+	descriptor.Capabilities = coreCapabilities(hello)
 	return descriptor, nil
 }
 
