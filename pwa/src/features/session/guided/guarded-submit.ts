@@ -2,6 +2,7 @@ import { guardedReply, validHash } from "../../../lib/guarded";
 import type { LiveSession } from "../../../lib/protocol/client";
 import { recordConnectionDiagnostic } from "../../../lib/protocol/connection-diagnostics";
 import { ProtocolError } from "../../../lib/protocol/errors";
+import type { DeliveryTrace } from "../../../lib/protocol/session-mutation";
 import { codexImageEcho } from "./codex-image-echo";
 
 // Must match the daemon's guarded Enter read. Herdr protocol 19 interprets
@@ -41,8 +42,11 @@ export async function guardedSubmit(
   let reads = 0;
   let readErrors = 0;
   let readCode: string | undefined;
+  let sent: Parameters<DeliveryTrace>[0] | undefined;
+  const noteSent: DeliveryTrace = route => { sent = route; };
   const record = (event: string, code?: string) => recordConnectionDiagnostic({
     ...session.diagnosticContext?.(),
+    sent_route_id: sent?.route_id, sent_transport: sent?.transport,
     event, phase, reason, code, elapsed_ms: performance.now() - started,
     submit_at: submitAt, hidden: globalThis.document?.hidden, baseline_ms: baselineMs,
     send_text_ms: textStarted === undefined ? undefined : (textAck ?? performance.now()) - textStarted,
@@ -67,7 +71,7 @@ export async function guardedSubmit(
       try {
         if (!isActive() || (images && !images.isCodex())) throw new ProtocolError("conflict");
         textStarted = performance.now();
-        await session.sendText(paneId, value);
+        await session.sendText(paneId, value, noteSent);
         textAck = performance.now();
       } catch (error) {
         // Text with a lost acknowledgement may already be in the PTY. Never
@@ -130,11 +134,12 @@ export async function guardedSubmit(
       phase = "SendKeys";
       reason = rendered ? "image_matched" : "matched";
       enterStarted = performance.now();
+      sent = undefined;
       await session.sendKeys(paneId, ["enter"], {
         intent: "submit",
         expected_prompt: prompt,
         expected_signature: expectedSignature,
-      });
+      }, noteSent);
     },
   });
   try {

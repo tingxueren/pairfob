@@ -9,6 +9,19 @@ import { ProtocolError } from "./errors.ts";
 
 const UNCERTAIN_MUTATION_TRANSPORT_CODES = new Set(["timeout", "disconnected", "heartbeat_timeout", "daemon_replaced"]);
 
+export type DeliveryTrace = (route: { route_id: string; transport: string }) => void;
+
+export function noteDelivery(markSent: () => void, route: { diagnosticContext(): Parameters<DeliveryTrace>[0] }, trace?: DeliveryTrace): () => void {
+  if (!trace) return markSent;
+  return () => {
+    markSent();
+    try {
+      const { route_id, transport } = route.diagnosticContext();
+      trace({ route_id, transport });
+    } catch { return; }
+  };
+}
+
 /** Run one mutation transport attempt and preserve whether its encrypted frame was sent. */
 export async function trackMutationDelivery<T>(runOnce: (markSent: () => void) => Promise<T>): Promise<T> {
   let sent = false;

@@ -63,14 +63,17 @@ Worker 看不到加密消息内容，不能用转发量判断是否按过 Enter�
     原 Relay，不能证明下一条消息可送达。必要时用 `relay_route_id` 和直连 `route_id` 对照电脑审计。
     浏览器可能不提供候选对统计；缺字段不表示零，`effective_type` 只是网络质量估计，不证明使用了蜂窝网络。
   - `disconnects` 查看后台时长、关闭码和未完成请求。`recoveries` 分开报告连接就绪、首份 Snapshot、
-    首次数据发布和可发送时间。`slowest_requests` 为前台成功 RPC 的端到端慢样本（至少 1 秒），
-    不是电脑执行时间。`guided_patch_slow`、`terminal_write_slow` 分别采样更新界面和写入终端的延迟；
+    首次数据发布和可发送时间。`slowest_requests` 为前台成功 RPC 慢样本（至少 1 秒），从进入传输层到收到答复，
+    不含进入前等待切路的时间，也不等于电脑执行时间。`sent_transport` 和 `transport` 分别是发送与应答路径。
+    `guided_patch_slow`、`terminal_write_slow` 分别采样更新界面和写入终端的延迟；
     `input_to_write_ms`、`scroll_to_write_ms` 是命令到下一次写入的间隔，不证明该帧是命令回显。
   - `recent_errors` 看最近的请求拒绝、超时、发送和滚动失败。`last_daemon_build` 是 Pairfob 版本，
     不是 Herdr 的版本；仅凭 `unsupported` 不能确定是版本问题。
 
   用 `submit_at`（Unix 毫秒）关联 `guided_start`、`guided_text_acked`、
   `guided_waiting`（等待期间的采样）及最终 `guided_sent/stalled/cancelled/failed`。
+  `sent_transport`、`sent_route_id` 记录当前提交阶段已发出的文字或按键路径，`transport` 是记录时路径。
+  路径可能在等待应答时切换。`candidate_disconnect` 表示待验证的候选通道断开，不计入已用路径断开次数。
   `image_check` 是图片回显检查，`image_matched` 表示已确认折叠后的输入，
   `enter_attempted` 只表示尝试提交。`rpc_refused` 的 `reason` 是请求类型，
   `code` 是错误码。`guided_local_scroll` 表示本地处理，`guided_scroll_failed`

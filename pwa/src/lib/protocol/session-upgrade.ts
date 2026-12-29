@@ -136,6 +136,7 @@ export async function commitDirectSession(
     [],
     carried,
     relay.recoveryDiagnostic,
+    true,
   );
   const startedAt = performance.now();
   // Carried requests reached the computer, which now answers on this route:
@@ -155,6 +156,7 @@ export async function commitDirectSession(
   } finally {
     abandon?.removeEventListener("abort", abandoned);
   }
+  direct.confirmCandidate();
   active = true;
   return { transport: direct, rttMs: Math.max(0, performance.now() - startedAt) };
 }

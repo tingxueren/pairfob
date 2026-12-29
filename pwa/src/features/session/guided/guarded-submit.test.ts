@@ -19,6 +19,20 @@ function attempt() {
   return { calls, session, run };
 }
 
+test("a lost relay acknowledgement after upgrade preserves the sent route separately from the current path", async () => {
+  const { session, run, calls } = attempt();
+  session.diagnosticContext = () => ({ route_id: "22".repeat(16), transport: "p2p" });
+  session.sendText = async (_pane, _text, trace) => {
+    calls.push("text");
+    trace?.({ route_id: "11".repeat(16), transport: "relay" });
+    throw new ProtocolError("unknown_outcome");
+  };
+  await expect(run()).rejects.toMatchObject({ code: "unknown_outcome" });
+  expect(calls).toEqual(["text", "submitted"]);
+  expect(connectionDiagnostics().at(-1)).toMatchObject({ event: "guided_failed", sent_transport: "relay", sent_route_id: "11".repeat(16),
+    transport: "p2p", route_id: "22".repeat(16), enter_attempted: false });
+});
+
 test("a newly collapsed image outside a verified Codex submit is not permission to press Enter", async () => {
   const { calls, session, run } = attempt();
   const now = Date.now();

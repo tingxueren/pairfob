@@ -1,5 +1,6 @@
 import { parseNetworkMode, type NetworkMode } from "../network-mode.ts";
 import { DirectDiagnostics } from "./direct-diagnostics";
+import { diagnosticMachine, recordConnectionDiagnostic } from "./connection-diagnostics";
 import {
   DIRECT_HEALTH_PING_MS,
   FOREGROUND_RECOVERY_MS,
@@ -46,6 +47,7 @@ export type DirectSessionHost = {
   stopped: boolean;
   networkAvailable: boolean;
   networkMode: NetworkMode;
+  beginRecovery?(): void;
   prepareRelay(): void;
   /**
    * Prepare a relay dial through its first flight and call `ready` once it has
@@ -185,6 +187,8 @@ export class DirectSessionDriver {
     if (!this.host.options.p2p || typeof RTCPeerConnection === "undefined") {
       if (target === "p2p") {
         const error = new DirectError("unsupported", "当前环境不支持 P2P 直连");
+        recordConnectionDiagnostic({ event: "direct_failed", transport: "p2p", reason: "unsupported",
+          machine_no: diagnosticMachine(this.host.pair.daemonId), relay_active: transport?.kind === "relay" && transport.active });
         this.host.observe({ result: "failed", extra: error.diagnostic });
         throw error;
       }
@@ -222,6 +226,7 @@ export class DirectSessionDriver {
     const elapsed = verified ? Date.now() - verified.at : -1;
     if (reason === "probe" && verified?.transport === transport && verified.version === this.activityVersion
         && elapsed >= 0 && elapsed < FOREGROUND_PROBE_COALESCE_MS) return false;
+    this.host.beginRecovery?.();
     this.verifiedForeground = null;
     const version = this.activityVersion;
     let expired = false;

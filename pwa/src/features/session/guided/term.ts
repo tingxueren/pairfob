@@ -252,13 +252,14 @@ export function jumpToBottom(jump: HTMLElement): void {
   }, JUMP_OUT_MS);
 }
 
-let lastLocalScroll = -Infinity;
+const lastLocalScroll = new WeakMap<object, number>();
 
 function noteLocalScroll(phase: "arrow" | "boundary", direction: "up" | "down"): void {
   const now = performance.now();
-  if (now - lastLocalScroll < GUIDED_SCROLL_IDLE_MS) return;
-  lastLocalScroll = now;
-  recordConnectionDiagnostic({ ...liveSession()?.diagnosticContext?.(), event: "guided_local_scroll", client_scroll: true, phase, reason: direction });
+  const session = liveSession();
+  if (!session || now - (lastLocalScroll.get(session) ?? -Infinity) < GUIDED_SCROLL_IDLE_MS) return;
+  lastLocalScroll.set(session, now);
+  recordConnectionDiagnostic({ ...session.diagnosticContext?.(), event: "guided_local_scroll", client_scroll: true, phase, reason: direction });
 }
 
 export function sendGuidedTuiScroll(direction: "up" | "down", lines = 1, source: "wheel" | "page_key" = "wheel"): void {

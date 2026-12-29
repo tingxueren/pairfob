@@ -45,6 +45,18 @@ async function flush(): Promise<void> {
 }
 
 describe("guided terminal wheel bridge", () => {
+  test("rapid machine switches do not suppress another session's scroll failure", async () => {
+    const controller = new GuidedScrollController();
+    const before = connectionDiagnostics().length;
+    for (const machine_no of [1, 2]) {
+      const request = target([]);
+      request.session.diagnosticContext = () => ({ machine_no });
+      request.session.terminalOpen = async () => { throw new ProtocolError("unsupported"); };
+      await expect(controller.scroll(request, "up", 1)).rejects.toMatchObject({ code: "unsupported" });
+    }
+    expect(connectionDiagnostics().slice(before).map(row => row.machine_no)).toEqual([1, 2]);
+  });
+
   test("diagnoses open versus scroll refusal without one log per wheel tick or target data", async () => {
     const controller = new GuidedScrollController();
     const request = target([], "private-pane");

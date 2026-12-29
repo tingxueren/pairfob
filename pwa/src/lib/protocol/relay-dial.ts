@@ -6,6 +6,7 @@ import { ProtocolError } from "./errors.ts";
 import { openWS, Z16, type FrameSocket } from "./frame-socket.ts";
 import { helloClientBody, muxProtocolFromRelayURL, muxSubprotocol, sessionAttachBody } from "./mux.ts";
 import type { PairResult } from "./pair-ws.ts";
+import { watchPageVisibility } from "./page-activity.ts";
 import type { HelloBudget } from "./reconnect-policy.ts";
 import { awaitSessionBound, awaitSessionCrypto, beginSessionEpoch, type SessionHello } from "./session-handshake.ts";
 import { sendFlightReads, SessionTransport, type FlightRead, type SentRead } from "./session-transport.ts";
@@ -119,13 +120,18 @@ export class RelayDial {
     const hello = await this.hello!;
     const { style } = context;
     let sent: SentRead[] = [];
-    const epoch = await hello.finish(style.readsAhead
-      ? (epoch) => { sent = sendFlightReads(this.socket, epoch, [{ op: "Ping", params: { t_ms: Date.now() } }, ...reads]); }
-      : undefined).catch((error) => {
-      // An answer that overtook SESSION_ESTABLISHED is not a frame the handshake accepts.
+    const unwatch = watchPageVisibility(hidden => {
+      if (hidden) for (const read of sent) read.crossedBackground = true;
+    });
+    let epoch;
+    try {
+      epoch = await hello.finish(style.readsAhead
+        ? (flight) => { sent = sendFlightReads(this.socket, flight, [{ op: "Ping", params: { t_ms: Date.now() } }, ...reads], recovery); }
+        : undefined);
+    } catch (error) {
       if (sent.length && error instanceof ProtocolError && error.code === "bad_message") style.readsAhead = false;
       throw error;
-    });
+    } finally { unwatch(); }
     const transport = new SessionTransport(this.socket, epoch.routeId, epoch.c2s, epoch.s2c, emit, sent, undefined, recovery);
     try {
       // A fresh encrypted response is still required before enabling operations.

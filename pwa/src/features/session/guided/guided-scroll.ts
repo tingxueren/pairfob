@@ -42,7 +42,7 @@ export class GuidedScrollController {
   private active: ActiveBridge | null = null;
   private opening: OpeningBridge | null = null;
   private version = 0;
-  private lastFailure?: { phase: string; code: string; clientScroll?: boolean; at: number };
+  private readonly lastFailure = new WeakMap<ScrollSession, { phase: string; code: string; clientScroll?: boolean; at: number }>();
   private idleTimer: Timer | null = null;
   /** Scrolls asked for and not yet written: the bridge is opening, or an earlier scroll is in flight. */
   private unwritten = 0;
@@ -137,10 +137,10 @@ export class GuidedScrollController {
   private recordFailure(phase: "TerminalOpen" | "TerminalScroll", target: GuidedScrollTarget, error: unknown): void {
     const code = error instanceof ProtocolError ? error.code : "unknown";
     const at = performance.now();
-    const previous = this.lastFailure;
+    const previous = this.lastFailure.get(target.session);
     if (previous?.phase === phase && previous.code === code && previous.clientScroll === target.clientScroll
       && at - previous.at < GUIDED_SCROLL_IDLE_MS) return;
-    this.lastFailure = { phase, code, clientScroll: target.clientScroll, at };
+    this.lastFailure.set(target.session, { phase, code, clientScroll: target.clientScroll, at });
     recordConnectionDiagnostic({ ...target.session.diagnosticContext?.(), event: "guided_scroll_failed", phase, code, client_scroll: target.clientScroll });
   }
 

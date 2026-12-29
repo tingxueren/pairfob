@@ -115,10 +115,10 @@ function machineSummary(machine_no: number | null, records: ConnectionDiagnostic
     const unanswered = timeouts.filter(item => (item.requests_sent ?? 0) > 0 && item.responses_received === 0);
     if (unanswered.length) findings.push(`${unanswered.length} 次超时时浏览器报告已发出 ICE 检查、尚未收到响应。`);
   }
-  if (lost.length) findings.push(`断开 ${lost.length} 次，其中 ${lost.filter(item => item.hidden).length} 次页面处于后台。`);
+  if (lost.length) findings.push(`传输路径断开 ${lost.length} 次，其中 ${lost.filter(item => item.hidden).length} 次页面处于后台。`);
   const delayed = recovery.filter(item => item.ready_ms !== undefined && item.first_data_ms !== undefined && item.first_data_ms - item.ready_ms >= 1000);
-  if (delayed.length) findings.push(`${delayed.length} 次连接就绪后至少 1 秒才显示首份数据。`);
-  if (slow.length) findings.push(`前台慢请求样本 ${slow.length} 条，最长 ${slow[0]!.reason} ${slow[0]!.elapsed_ms} ms（端到端）。`);
+  if (delayed.length) findings.push(`${delayed.length} 次连接就绪后至少 1 秒才发布首份数据。`);
+  if (slow.length) findings.push(`前台慢请求样本 ${slow.length} 条，最长 ${slow[0]!.reason} ${slow[0]!.elapsed_ms} ms（从进入传输层开始，不含等待切路）。`);
   const blocked = errors.filter(item => item.event === "guided_stalled" && item.text_acked && item.enter_attempted === false);
   if (blocked.length) findings.push(`${blocked.length} 次文字已确认但未自动按 Enter，请先核对终端，不要重复发送。`);
   for (const op of new Set(errors.filter(item => item.event === "rpc_refused" && item.code === "unsupported").map(item => item.reason))) {
@@ -129,8 +129,10 @@ function machineSummary(machine_no: number | null, records: ConnectionDiagnostic
     last_network_mode: records.filter(item => item.event === "network_mode").at(-1)?.reason,
     attempts, relay_dials: relayDials(records), disconnects: lost, recoveries: recovery,
     slowest_requests: slow.slice(0, 10).map(item => ({ at: new Date(item.at).toISOString(), op: item.reason,
+      sent_transport: item.relay_route_id ? "relay" : item.transport, carried: !!item.relay_route_id,
       transport: item.transport, elapsed_ms: item.elapsed_ms, pending_rpcs: item.pending_rpcs })),
     recent_errors: errors.slice(-10).map(item => ({ at: new Date(item.at).toISOString(), event: item.event,
+      sent_transport: item.sent_transport, transport: item.transport,
       phase: item.phase, reason: item.reason, code: item.code, image_check: item.image_check, elapsed_ms: item.elapsed_ms,
       text_acked: item.text_acked, enter_attempted: item.enter_attempted, echo_ms: item.echo_ms, echo_read_errors: item.echo_read_errors })),
     slow_display_samples: records.filter(item => item.event === "guided_patch_slow" || item.event === "terminal_write_slow").length,

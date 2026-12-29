@@ -3,6 +3,7 @@ import type { WorkspaceReference } from "./workspace-reference";
 import type { WorkspaceSearchPage } from "../workspace";
 import type { DirIndex } from "../dir-index";
 import type { RecoveryClock } from "./recovery-diagnostics";
+import type { DeliveryTrace } from "./session-mutation";
 import type { AgentInspection } from "../agent-inspect";
 import type { QuotaReport } from "../agent-quota-report";
 import type { MachineLinkStatus, MachineSummary } from "./machine-link.ts";
@@ -102,8 +103,9 @@ export type LiveSession = {
     paneId: string,
     keys: string[],
     extra?: { intent?: "pad" | "dialog" | "submit"; expected_prompt?: string; expected_signature?: string },
+    trace?: DeliveryTrace,
   ) => Promise<unknown>;
-  sendText: (paneId: string, text: string) => Promise<unknown>;
+  sendText: (paneId: string, text: string, trace?: DeliveryTrace) => Promise<unknown>;
   listDevices: () => Promise<{ devices?: DeviceSummary[] }>;
   /**
    * Herdr sessions this daemon can address. Rejects with "unknown_op" on a

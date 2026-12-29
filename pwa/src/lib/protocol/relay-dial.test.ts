@@ -6,6 +6,7 @@ import { RelayDial, type DialStyle } from "./relay-dial";
 import { FrameSocket } from "./frame-socket";
 import { createSessionCrypto, legacySessionCrypto, type SessionCrypto } from "./session-crypto";
 import { connectSession } from "./session-connect";
+import { sessionOverWS } from "./session-ws";
 import { RecoveryDiagnostics } from "./recovery-diagnostics";
 import { connectionDiagnostics } from "./connection-diagnostics";
 
@@ -54,6 +55,157 @@ test("the first flight, route and first read are scoped before queued replies ar
   expect(snapshots[0]).toMatchObject({ route_id: route, first_sample: true, crossed_background: false });
   recovery.cancel();
   expect(connection.transport.diagnosticContext()).toMatchObject({ machine_no, route_id: route });
+});
+
+async function withVisibility(run: (show: (hidden: boolean) => void) => Promise<void>): Promise<void> {
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: page });
+  try {
+    await run(hidden => {
+      page.visibilityState = hidden ? "hidden" : "visible";
+      page.dispatchEvent(new Event("visibilitychange"));
+    });
+  } finally {
+    if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+}
+
+test("foreground probe and first reads are visible before the transport visibility listener runs", async () => {
+  await withVisibility(async show => {
+    const session = await sessionOverWS(URL_WS, socketPair);
+    open.push(session);
+    show(true);
+    show(false);
+    await Bun.sleep(1);
+    const recovery = session.connectionRecovery!()!().recovery_id;
+    const samples = connectionDiagnostics().filter(row => row.event === "rpc_sample" && row.recovery_id === recovery);
+    expect(samples.map(row => row.reason)).toEqual(["Ping", "GetConfig", "Snapshot"]);
+    expect(samples.every(row => row.first_sample && !row.crossed_background)).toBe(true);
+    const requests = SessionSocket.instances.at(-1)!.operations.length;
+    show(false);
+    expect(SessionSocket.instances.at(-1)!.operations.length).toBe(requests);
+    expect(session.connectionRecovery!()!().recovery_id).toBe(recovery);
+  });
+});
+
+test("an unselected initial dial resumes its recovery after a hidden first flight", async () => {
+  await withVisibility(async show => {
+    SessionSocket.hold = "established";
+    const pending = sessionOverWS(URL_WS, socketPair, { isSelected: () => false });
+    const socket = await blockedAt("established");
+    show(true);
+    show(false);
+    socket.releaseLate();
+    const session = await pending;
+    open.push(session);
+    const recovery = session.connectionRecovery!()!().recovery_id;
+    expect(connectionDiagnostics().filter(row => row.recovery_id === recovery && row.event === "recovery_ready")).toHaveLength(1);
+  });
+});
+
+test("read-triggered probes and overlapping network changes share one fresh recovery", async () => {
+  const session = await sessionOverWS(URL_WS, socketPair);
+  open.push(session);
+  const initial = session.connectionRecovery!()!().recovery_id;
+  expect(session.verifyPath!()).toBe(true);
+  session.reconnectNow("path");
+  await Bun.sleep(1);
+  const recovery = session.connectionRecovery!()!().recovery_id;
+  expect(recovery).not.toBe(initial);
+  expect(connectionDiagnostics().filter(row => row.recovery_id === recovery && row.event === "recovery_ready")).toHaveLength(1);
+});
+
+test("offline preferences and an unsupported manual P2P choice remain scoped to the machine", async () => {
+  const session = await sessionOverWS(URL_WS, socketPair, { p2p: false });
+  open.push(session);
+  const machine_no = session.diagnosticContext!().machine_no;
+  session.setNetworkAvailable(false);
+  await session.switchTransport("relay");
+  expect(connectionDiagnostics().at(-1)).toMatchObject({ event: "network_mode", reason: "relay", machine_no });
+  await expect(session.switchTransport("p2p")).rejects.toMatchObject({ diagnostic: "unsupported" });
+  expect(connectionDiagnostics().at(-1)).toMatchObject({ event: "direct_failed", reason: "unsupported", machine_no });
+});
+
+test("delivery evidence observes only sent mutations without replay or changing the RPC", async () => {
+  SessionSocket.script = { slowOps: ["SendText"] };
+  const session = await sessionOverWS(URL_WS, socketPair);
+  open.push(session);
+  const socket = SessionSocket.instances.at(-1)!;
+  const sent: string[] = [];
+  const attempt = session.sendText("pane", "fixture", route => { sent.push(route.transport); throw Error("observer"); });
+  await Bun.sleep(1);
+  expect(sent).toEqual(["relay"]);
+  const requests = socket.requests.filter(request => request.op === "SendText");
+  expect(requests).toHaveLength(1);
+  expect(Object.keys(requests[0]!.params).sort()).toEqual(["operation_id", "pane_id", "submit", "text"]);
+  session.setNetworkAvailable(false);
+  await expect(attempt).rejects.toMatchObject({ code: "unknown_outcome" });
+});
+
+test("late socket close retains the recovery of the retired relay", async () => {
+  const recovery = new RecoveryDiagnostics(socketPair.daemonId);
+  recovery.start();
+  const original = recovery.current().recovery_id;
+  const { transport } = await connectSession(URL_WS, socketPair, () => undefined, undefined, undefined, recovery.current);
+  transport.close();
+  recovery.ready();
+  recovery.start();
+  expect(recovery.current().recovery_id).not.toBe(original);
+  SessionSocket.instances.at(-1)!.finishClose();
+  expect(connectionDiagnostics().at(-1)).toMatchObject({ event: "transport_closed", recovery_id: original });
+});
+
+test("synchronous foreground failure is not a hidden disconnect", async () => {
+  await withVisibility(async show => {
+    const session = await sessionOverWS(URL_WS, socketPair);
+    open.push(session);
+    show(true);
+    SessionSocket.instances.at(-1)!.readyState = 3;
+    const before = connectionDiagnostics().length;
+    show(false);
+    expect(connectionDiagnostics().slice(before).find(row => row.event === "disconnect")?.hidden).toBe(false);
+    expect(session.diagnosticContext?.().transport).toBeUndefined();
+    session.close();
+  });
+});
+
+test("a hidden interval before the handshake completes disqualifies the first flight from foreground timing", async () => {
+  await withVisibility(async show => {
+    const offset = connectionDiagnostics().length;
+    SessionSocket.hold = "established";
+    const pending = dial();
+    const socket = await blockedAt("established");
+    show(true);
+    show(false);
+    socket.releaseLate();
+    const connection = await pending;
+    await Promise.all(connection.reads.map(read => read.answer));
+    expect(connectionDiagnostics().slice(offset).filter(row => row.event === "rpc_sample")).toHaveLength(0);
+    await connection.transport.rpc("Snapshot", {});
+    expect(connectionDiagnostics().at(-1)).toMatchObject({ event: "rpc_sample", first_sample: true, reason: "Snapshot" });
+  });
+});
+
+test("an old snapshot cannot claim the next recovery's first response", async () => {
+  SessionSocket.script = { slowOps: ["Snapshot"] };
+  const recovery = new RecoveryDiagnostics(socketPair.daemonId);
+  recovery.start();
+  const connection = await connectSession(URL_WS, socketPair, () => undefined, undefined, undefined, recovery.current, { reads: READS });
+  open.push(connection.transport);
+  recovery.ready();
+  recovery.start();
+  const current = recovery.current().recovery_id;
+  const fresh = connection.transport.rpc("Snapshot", {});
+  const socket = SessionSocket.instances.at(-1)!;
+  const samples = () => connectionDiagnostics().filter(row => row.event === "rpc_sample" && row.recovery_id === current && row.reason === "Snapshot");
+  socket.answer(connection.reads[1]!.id, {});
+  await connection.reads[1]!.answer;
+  expect(samples()).toHaveLength(0);
+  socket.answer(socket.requests.at(-1)!.id, {});
+  await fresh;
+  expect(samples()).toEqual([expect.objectContaining({ first_sample: true })]);
 });
 
 test("the first flight carries HELLO, ATTACH and DeviceHello1 before the relay has answered", async () => {

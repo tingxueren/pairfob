@@ -1,5 +1,6 @@
 import { terminalLateCleanup } from "./terminal-late";
 import { connectionDiagnostics } from "./connection-diagnostics";
+import { connectionSummary } from "./connection-summary";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Direction, DIR_C, DIR_S } from "./aead.ts";
 import { DataFrameChannel } from "./data-channel.ts";
@@ -297,6 +298,30 @@ describe("requests carried to the route the computer moved to", () => {
       payload: inbound.seal(route, new TextEncoder().encode(JSON.stringify({ v: 1, id, ok: true, result }))),
     });
   };
+
+  test("slow reads carried across an upgrade report both transports", async () => {
+    const { c2s, s2c, route } = keys();
+    const channel = new MockChannel("relay");
+    const relay = openTransport(channel, c2s, s2c, route);
+    const read = relay.rpc("GitStatus", {});
+    const next = direct();
+    const active = new MockChannel("p2p");
+    const moved = new SessionTransport(active, next.route, next.c2s, next.s2c, () => {}, [], relay.carryOut());
+    const clock = spyOn(performance, "now").mockReturnValue(performance.now() + 1200);
+    try {
+      answer(active, next.inbound, next.route, sentIds(channel, 7, route)[0]!, {});
+      await read;
+      const summary = connectionSummary(connectionDiagnostics().slice(-1));
+      expect(summary.unassigned?.slowest_requests[0]).toMatchObject({ op: "GitStatus", sent_transport: "relay", transport: "p2p", carried: true });
+      const onDirect = moved.rpc("GitStatus", {});
+      clock.mockReturnValue(performance.now() + 1800);
+      answer(active, next.inbound, next.route, sentIds(active, 8, next.route)[0]!, {});
+      await onDirect;
+      const samples = connectionSummary(connectionDiagnostics().slice(-2)).unassigned?.slowest_requests;
+      expect(samples).toHaveLength(2);
+      expect(samples?.[0]).toMatchObject({ op: "GitStatus", sent_transport: "p2p", transport: "p2p", carried: false });
+    } finally { clock.mockRestore(); relay.close(); moved.close(); }
+  });
 
   test("are answered on the new route once, keeping their deadline, and are never sent again", async () => {
     const { c2s, s2c, route } = keys();

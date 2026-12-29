@@ -100,7 +100,7 @@ import {
 import { TerminalRPC } from "./terminal-rpc.ts";
 import { AgentTraceRPC } from "./agent-trace.ts";
 import { parseDirIndex } from "../dir-index.ts";
-import { trackMutationDelivery } from "./session-mutation.ts";
+import { noteDelivery, trackMutationDelivery, type DeliveryTrace } from "./session-mutation.ts";
 
 export { validateSessionMessage } from "./session-message.ts";
 export { validateSessionEstablished } from "./session-handshake.ts";
@@ -131,7 +131,7 @@ export type SessionOptions = {
 class ReconnectingSession implements LiveSession {
   private readonly recovery: RecoveryDiagnostics;
   connectionRecovery = () => this.recovery.context();
-  diagnosticContext = () => this.transport?.diagnosticContext() ?? this.recovery.current();
+  diagnosticContext = () => this.transport?.active ? this.transport.diagnosticContext() : this.recovery.current();
   private transport: SessionTransport | null = null;
   private listeners = new Set<(event: SessionEvent) => void>();
   private stopped = false;
@@ -198,6 +198,7 @@ class ReconnectingSession implements LiveSession {
     const session = this;
     this.direct = new DirectSessionDriver({
       pair: this.pair,
+      beginRecovery: () => this.recovery.start(),
       prepareRelay: () => this.relayWarmup.start(),
       standbyRelay: (ready) => this.hellos.spare() && this.relayWarmup.start(ready),
       spendHello: () => this.hellos.spend(),
@@ -242,6 +243,7 @@ class ReconnectingSession implements LiveSession {
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
       }
+      if (!hidden && this.connectAbort) this.recovery.start();
       if (!hidden) this.reconnectNow("probe");
     });
   }
@@ -279,7 +281,7 @@ class ReconnectingSession implements LiveSession {
 
   switchTransport = async (target: NetworkMode): Promise<void> => {
     this.networkMode = target;
-    this.transport?.diagnose("network_mode", { reason: target });
+    this.recovery.networkMode(target);
     await this.direct.switchTransport(target);
   };
   reconnectNow = (reason: ReconnectReason = "probe"): void => {
@@ -291,13 +293,15 @@ class ReconnectingSession implements LiveSession {
       if (this.transport) this.emit({ type: "checking" });
       return;
     }
-    if (!pageHidden()) this.recovery.start();
-    if (this.transport) {
+    const transport = this.transport;
+    if (transport) {
       // The reads the screen issues once the probe answers leave with it.
-      if (this.direct.probe(this.transport, reason)) this.firstReads.send(this.transport, this.herdSessionName);
-      else if (!this.checking && !pageHidden()) this.recovery.ready();
+      if (this.direct.probe(transport, reason)) {
+        if (this.transport === transport && transport.active) this.firstReads.send(transport, this.herdSessionName);
+      } else if (!this.checking && !pageHidden()) this.recovery.ready();
       return;
     }
+    if (!pageHidden()) this.recovery.start();
     if (this.reconnecting || this.connectAbort) {
       this.reconnectRequested = true;
       return;
@@ -384,18 +388,18 @@ class ReconnectingSession implements LiveSession {
   snapshot = () => this.readRPC("Snapshot", { session: null }) as Promise<Record<string, unknown>>;
   paneRead = (paneId: string, lines = 80, format: "ansi" | "text" = "ansi") =>
     this.readRPC("PaneRead", { pane_id: paneId, source: "visible", format, lines }) as Promise<{ text: string; truncated?: boolean; hash?: string }>;
-  sendText = (paneId: string, text: string) => {
+  sendText = (paneId: string, text: string, trace?: DeliveryTrace) => {
     if (fitOperationPrompt(text).truncated) return Promise.reject(new ProtocolError("too_large", "text exceeds 32 KiB"));
-    return this.trackedMutation("SendText", { pane_id: paneId, text, submit: false });
+    return this.trackedMutation("SendText", { pane_id: paneId, text, submit: false }, trace);
   };
-  sendKeys = (paneId: string, keys: string[], extra?: { intent?: "pad" | "dialog" | "submit"; expected_prompt?: string; expected_signature?: string }) =>
+  sendKeys: LiveSession["sendKeys"] = (paneId, keys, extra, trace) =>
     this.trackedMutation("SendKeys", {
       pane_id: paneId,
       keys,
       intent: extra?.intent ?? "pad",
       ...(extra?.expected_prompt ? { expected_prompt: extra.expected_prompt } : {}),
       ...(extra?.expected_signature ? { expected_signature: extra.expected_signature } : {}),
-    });
+    }, trace);
   listDevices = () => this.readRPC("ListDevices", {}) as Promise<{ devices?: DeviceSummary[] }>;
   listHerdSessions = async (): Promise<HerdSessionSummary[]> => parseHerdSessions(await this.readRPC("ListSessions", {}));
   herdSession = (): string | null => this.herdSessionName;
@@ -547,14 +551,14 @@ class ReconnectingSession implements LiveSession {
   }
 
   /** Capture one transport; mutation RPCs are never replayed on another socket. */
-  private async mutationRPC(op: string, unscoped: unknown): Promise<unknown> {
+  private async mutationRPC(op: string, unscoped: unknown, trace?: DeliveryTrace): Promise<unknown> {
     const params = scopeHerdSession(op, unscoped, this.herdSessionName);
     // An answer read ahead of this mutation must not pass for the state after it.
     this.firstReads.drop();
     if (!isUploadMutation(op)) {
       const transport = this.checking ? null : await this.captureTransport();
       if (!transport || this.checking) return Promise.reject(new ProtocolError("disconnected", "连接已断开；为避免重复输入，本次操作未发送"));
-      return trackMutationDelivery((markSent) => transport.rpc(op, params, MUTATION_RPC_TIMEOUT_MS, markSent));
+      return trackMutationDelivery((markSent) => transport.rpc(op, params, MUTATION_RPC_TIMEOUT_MS, noteDelivery(markSent, transport, trace)));
     }
     // Upload mutation: pause UNSENT work while a probe verifies the captured
     // live epoch. The transport and switch generation are snapshotted BEFORE
@@ -605,9 +609,9 @@ class ReconnectingSession implements LiveSession {
     return this.transport;
   }
 
-  private async trackedMutation(op: string, params: object): Promise<unknown> {
+  private async trackedMutation(op: string, params: object, trace?: DeliveryTrace): Promise<unknown> {
     const wire = withOperationID(params);
-    const result = await this.mutationRPC(op, wire);
+    const result = await this.mutationRPC(op, wire, trace);
     if (!isRecord(result) || result.operation_id !== wire.operation_id) {
       throw new ProtocolError("bad_message", `${op} 响应 operation_id 不匹配`);
     }

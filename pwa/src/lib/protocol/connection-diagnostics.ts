@@ -17,6 +17,8 @@ export type ConnectionDiagnostic = ConnectionDetails & {
   retry_no?: number;
   retry_ms?: number;
   relay_route_id?: string;
+  sent_route_id?: string;
+  sent_transport?: string;
   relay_active?: boolean;
   effective_type?: string;
   network_rtt_ms?: number;
@@ -94,6 +96,12 @@ const TOKENS = new Set((
   "RenamePane RenameTab RenameWorkspace ClosePane CloseTab CloseWorkspace CreateConversation CreateTab SplitPane ListSessions ResizePane SwapPane ZoomPane " +
   "WorkspaceUploadBegin WorkspaceUploadWrite WorkspaceUploadStatus WorkspaceUploadCommit WorkspaceUploadCancel " +
   "WorkspaceUploadBeginV2 WorkspaceUploadWriteV2 WorkspaceUploadStatusV2 WorkspaceUploadCommitV2 WorkspaceUploadCancelV2 " +
+  "DaemonUpdateStatus DaemonUpdate PushSubscribe RevokeDevice ListDevices ListWorktrees DirIndex CreateWorktree OpenWorktree " +
+  "WorkspaceOpen WorkspaceResolve WorkspaceSearch WorkspaceList WorkspaceListAtRoot WorkspaceRead WorkspaceReadAtRoot " +
+  "WorkspaceMediaOpen WorkspaceMediaOpenAtRoot WorkspaceMediaRead WorkspaceMediaClose WorkspaceRename WorkspaceDelete " +
+  "WorkspaceDownloadOpen WorkspaceDownloadOpenAtRoot WorkspaceDownloadRead WorkspaceDownloadClose GitStatus GitDiff GitBranches " +
+  "ListMachines LinkMachine LinkMachineStatus LinkMachineCancel DesktopOpen DesktopInput DesktopPing DesktopClose DesktopRestart " +
+  "DesktopClipboardRead DesktopClipboardWrite DesktopSources DesktopSelectSource DesktopSetQuality " +
   "guided_start guided_text_acked guided_waiting guided_local_scroll boundary arrow up down " +
   "image_pending image_body_ineligible image_count_mismatch image_old_prompt image_body_mismatch " +
   "image_sequence_mismatch image_extra_rows image_candidate image_matched " +
@@ -111,7 +119,7 @@ const TOKENS = new Set((
   "connect_start warmup_start ws_open hello_sent route_bound hello_verified session_established session_ready connect_failed warmup_cancelled view_committed recovery_budget_exhausted " +
   "standby_ready unbound rate_limited " +
   "ice_gathered complete reflexive local partial ice_timeout " +
-  "direct_start direct_ready direct_retry direct_stats direct_restart host srflx prflx udp tcp slow-2g 2g 3g 4g " +
+  "direct_start direct_ready direct_retry direct_stats direct_restart candidate_disconnect host srflx prflx udp tcp slow-2g 2g 3g 4g " +
   "runtime_config herdr fake network_mode auto rpc_sample TransportOffer TransportCommit TransportRestart guided_patch_slow terminal_write_slow herdr_offline partial_failure " +
   "direct_failed p2p_unavailable p2p_required unsupported unavailable offer signal answer channel_timeout channel_failed handshake commit probe unknown " +
   "transport_closed session_open session_close disconnect page_hidden page_visible probe_start probe_success probe_failed " +
@@ -160,6 +168,8 @@ export function sanitizeConnectionDiagnostic(input: unknown, now: number): Conne
   if (typeof source.daemon_build === "string" && /^(dev|v?\d{1,6}\.\d{1,6}\.\d{1,6})$/.test(source.daemon_build)) out.daemon_build = source.daemon_build;
   if (typeof source.route_id === "string" && /^[a-f0-9]{32}$/.test(source.route_id)) out.route_id = source.route_id;
   if (typeof source.relay_route_id === "string" && /^[a-f0-9]{32}$/.test(source.relay_route_id)) out.relay_route_id = source.relay_route_id;
+  if (typeof source.sent_route_id === "string" && /^[a-f0-9]{32}$/.test(source.sent_route_id)) out.sent_route_id = source.sent_route_id;
+  if (source.sent_transport === "relay" || source.sent_transport === "p2p") out.sent_transport = source.sent_transport;
   for (const key of ["machine_no", "attempt_no"]) {
     const value = source[key];
     if (typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value < 1e15) out[key] = value;

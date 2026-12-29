@@ -1,5 +1,14 @@
 import { expect, test, spyOn } from "bun:test";
+import { readFileSync } from "node:fs";
 import { connectionDiagnostics, diagnosticCounts, recordConnectionDiagnostic, sanitizeConnectionDiagnostic } from "./connection-diagnostics";
+
+test("every defined request name survives RPC diagnostics but arbitrary strings do not", () => {
+  const schema = JSON.parse(readFileSync(new URL("../../../../proto/rpc.schema.json", import.meta.url), "utf8"));
+  const at = Date.now();
+  const sanitized = (reason: string) => sanitizeConnectionDiagnostic({ at, event: "rpc_sample", reason }, at)?.reason;
+  for (const op of schema.$defs.request.properties.op.enum) expect(sanitized(op)).toBe(op);
+  expect(sanitized("private-request")).toBe("other");
+});
 
 test("diagnostics stay bounded and omit unclassified strings and payloads even with storage blocked", () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");

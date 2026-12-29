@@ -24,6 +24,10 @@ export class RecoveryDiagnostics {
 
   context = (): RecoveryClock | undefined => this.clock;
 
+  networkMode(reason: string): void {
+    recordConnectionDiagnostic({ ...this.current(), event: "network_mode", reason });
+  }
+
   /** A dial may survive hidden -> visible. Its stages use the current recovery;
    * connect_id still links stages belonging to that same underlying dial. */
   current: RecoveryClock = () => this.clock?.() ?? { machine_no: this.machine };

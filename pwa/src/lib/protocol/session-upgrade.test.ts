@@ -119,6 +119,18 @@ describe("a candidate whose relay dropped under the commit", () => {
     rpc: async () => { throw new ProtocolError("disconnected", "relay lost"); },
   } as unknown as SessionTransport;
 
+  test("a dropped candidate during the commit probe is not a live session disconnect", async () => {
+    const candidate = directCandidate(true);
+    const before = connectionDiagnostics().length;
+    const attempt = commitDirectSession(lostRelay, candidate, () => undefined);
+    await Bun.sleep(1);
+    candidate.close();
+    await expect(attempt).rejects.toBeInstanceOf(Error);
+    const events = connectionDiagnostics().slice(before).map(row => row.event);
+    expect(events).toContain("candidate_disconnect");
+    expect(events).not.toContain("disconnect");
+  });
+
   test("is given up the moment its replacement is ready, without waiting out the Ping", async () => {
     const abandon = new AbortController();
     const events: string[] = [];
