@@ -68,7 +68,7 @@ func (e *Engine) rpcSendText(s *sess, id string, params json.RawMessage) {
 		e.replyRuntimeErr(s, id, err, "pane_not_found")
 		return
 	}
-	e.audit("send_text", map[string]any{"device_id": s.deviceID, "pane_id": p.PaneID, "bytes": len([]byte(*p.Text)), "submit": p.Submit})
+	e.auditAction(s, id, "send_text", map[string]any{"device_id": s.deviceID, "pane_id": p.PaneID, "bytes": len([]byte(*p.Text)), "submit": p.Submit})
 	e.reply(s, id, map[string]any{"ok": true, "operation_id": operationID, "outcome": receipt.Outcome})
 }
 
@@ -100,7 +100,7 @@ func (e *Engine) rpcPromptAgent(s *sess, id string, params json.RawMessage) {
 	if !ok {
 		return
 	}
-	e.audit("prompt_agent", map[string]any{"device_id": s.deviceID, "pane_id": p.PaneID, "bytes": len([]byte(p.Text)), "outcome": receipt.Outcome})
+	e.auditAction(s, id, "prompt_agent", map[string]any{"device_id": s.deviceID, "pane_id": p.PaneID, "bytes": len([]byte(p.Text)), "outcome": receipt.Outcome})
 	e.reply(s, id, map[string]any{"pane_id": p.PaneID, "agent_status": "unknown", "operation_id": operationID, "outcome": receipt.Outcome})
 }
 
@@ -171,6 +171,7 @@ func (e *Engine) dispatchSendKeys(s *sess, id string, params json.RawMessage) {
 	if !ok {
 		return
 	}
-	e.audit("send_keys", map[string]any{"device_id": s.deviceID, "pane_id": p.PaneID, "keys": len(p.Keys), "intent": p.Intent})
+	e.auditAction(s, id, "send_keys", map[string]any{"device_id": s.deviceID, "pane_id": p.PaneID, "keys": len(p.Keys), "intent": p.Intent,
+		"prompt_guard": p.ExpectedPrompt != "", "screen_guard": p.ExpectedSig != ""})
 	e.reply(s, id, map[string]any{"ok": true, "operation_id": operationID, "outcome": receipt.Outcome})
 }

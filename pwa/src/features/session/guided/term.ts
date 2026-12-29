@@ -1,10 +1,12 @@
 import { liveSession } from "../../computers/catalog-store";
+import { capabilityEnabled } from "../../operations/capabilities-store";
 import { composeBlock } from "../compose-connection";
 import { paneOwnerKey } from "../pane-owner";
 import { openPaneId, paneFollow, paneRow, setPaneFollow, setPaneRow, setTermSelect, termSelect } from "../session-store";
 import { prefersReducedMotion } from "../../../lib/dom";
 import { MOTION_MS } from "../../../shared/ui/dom/motion";
 import { isPageZoomed, touchSpread } from "../../../lib/gesture-boundary";
+import { recordConnectionDiagnostic } from "../../../lib/protocol/connection-diagnostics";
 import { TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS } from "../../../lib/protocol/terminal";
 import { requestPaneRefresh } from "../../connection/refresh-request";
 import { reportMutationError } from "../../connection/mutations";
@@ -14,7 +16,7 @@ import { appRoot } from "../../../app/dom-root";
 import { haptic } from "../../../lib/dom";
 import { deskPointer } from "../desk-pointer";
 
-import { guidedScrollController } from "./guided-scroll";
+import { GUIDED_SCROLL_IDLE_MS, guidedScrollController } from "./guided-scroll";
 import { liveOrder } from "./live-order";
 import { pageLineCount } from "../full-terminal/full-terminal-scroll";
 import { sendPage } from "./keys";
@@ -250,6 +252,15 @@ export function jumpToBottom(jump: HTMLElement): void {
   }, JUMP_OUT_MS);
 }
 
+let lastLocalScroll = -Infinity;
+
+function noteLocalScroll(phase: "arrow" | "boundary", direction: "up" | "down"): void {
+  const now = performance.now();
+  if (now - lastLocalScroll < GUIDED_SCROLL_IDLE_MS) return;
+  lastLocalScroll = now;
+  recordConnectionDiagnostic({ event: "guided_local_scroll", client_scroll: true, phase, reason: direction });
+}
+
 export function sendGuidedTuiScroll(direction: "up" | "down", lines = 1, source: "wheel" | "page_key" = "wheel"): void {
   if (source === "page_key") {
     void sendPage(direction);
@@ -257,8 +268,23 @@ export function sendGuidedTuiScroll(direction: "up" | "down", lines = 1, source:
   }
   const session = liveSession();
   const paneId = openPaneId();
-  if (!session || !paneId) return;
   const term = termElement();
+  if (capabilityEnabled("terminal_client_scroll")) {
+    if (!term || !paneId) return;
+    const row = term.querySelector<HTMLElement>(".term-line")?.offsetHeight || termLineHeightPx(termFontPx());
+    const max = Math.max(0, term.scrollHeight - term.clientHeight);
+    const delta = (direction === "up" ? -1 : 1) * lines * row;
+    cancelTermJump();
+    term.scrollTop = Math.max(0, Math.min(max, term.scrollTop + delta));
+    if (atBottom(term)) stickBottom();
+    else if (paneFollow()) {
+      setPaneFollow(false);
+      syncJump();
+    }
+    noteLocalScroll("arrow", direction);
+    return;
+  }
+  if (!session || !paneId) return;
   if (term && touchUntil.get(term) === Infinity) remotePans.add(term);
   const cols = Math.min(
     TERMINAL_MAX_COLS,
@@ -275,10 +301,11 @@ export function sendGuidedTuiScroll(direction: "up" | "down", lines = 1, source:
   }
   // In its turn among what was typed before it; a pane left meanwhile gets nothing.
   const target = paneOwnerKey(paneId);
-  const current = () => liveSession() === session && openPaneId() === paneId && target === paneOwnerKey(paneId) && !composeBlock();
+  const current = () => liveSession() === session && openPaneId() === paneId && target === paneOwnerKey(paneId)
+    && !composeBlock() && !capabilityEnabled("terminal_client_scroll");
   liveOrder.submit("wheel", () => {
     if (!current()) return;
-    void guidedScrollController.scroll({ session, paneId, cols, rows, current }, direction, lines).then(
+    void guidedScrollController.scroll({ session, paneId, cols, rows, current, clientScroll: false }, direction, lines).then(
       (written) => {
         if (written && current()) scheduleScreenRead(performance.now());
       },
@@ -317,9 +344,10 @@ function scheduleScreenRead(since: number): void {
 export function guidedCapturePan(fingerDy: number): boolean {
   const term = termElement();
   if (!term) return false;
-  if (term.scrollHeight - term.clientHeight <= SCROLL_ROUNDING_PX) return true;
-  if (fingerDy > 0 && term.scrollTop <= SCROLL_ROUNDING_PX) return true;
-  if (fingerDy < 0 && atBottom(term)) return true;
+  const boundary = term.scrollHeight - term.clientHeight <= SCROLL_ROUNDING_PX
+    || (fingerDy > 0 && term.scrollTop <= SCROLL_ROUNDING_PX) || (fingerDy < 0 && atBottom(term));
+  if (!boundary || !capabilityEnabled("terminal_client_scroll")) return boundary;
+  noteLocalScroll("boundary", fingerDy > 0 ? "up" : "down");
   return false;
 }
 

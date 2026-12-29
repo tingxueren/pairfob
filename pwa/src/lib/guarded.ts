@@ -103,7 +103,7 @@ export function promptGuard(screen: string, text: string): string {
   return "";
 }
 
-function validHash(value: string | undefined): value is string {
+export function validHash(value: string | undefined): value is string {
   return typeof value === "string" && SCREEN_HASH.test(value);
 }
 
@@ -128,6 +128,7 @@ export async function guardedReply(opts: {
   maxReads?: number;
   isActive?: () => boolean;
   retryRead?: (error: unknown) => boolean;
+  renderedPrompt?: (before: string, after: string) => string;
 }): Promise<GuardedOutcome> {
   const baseline = await opts.read();
   if (!validHash(baseline.hash)) throw new Error("pane read did not return a valid screen hash");
@@ -142,6 +143,7 @@ export async function guardedReply(opts: {
   const startedAt = Date.now();
   const deadline = Date.now() + (opts.deadlineMs ?? DEFAULT_DEADLINE_MS);
   const maxReads = opts.maxReads ?? DEFAULT_MAX_READS;
+  let previousRender: string | undefined;
 
   for (let attempt = 0; attempt < maxReads; attempt++) {
     if (opts.isActive && !opts.isActive()) return "stalled";
@@ -149,18 +151,26 @@ export async function guardedReply(opts: {
     try {
       screen = await opts.read();
     } catch (error) {
+      previousRender = undefined;
       if (!opts.retryRead?.(error)) throw error;
       if (attempt + 1 >= maxReads || Date.now() >= deadline) return "stalled";
       await wait(nextPollDelay(startedAt, deadline));
       continue;
     }
     if (!validHash(screen.hash)) return "stalled";
-    const expectedPrompt = screen.hash === baseline.hash
+    let expectedPrompt = screen.hash === baseline.hash
       ? ""
       : needles
           .filter(({ needle, baselineOccurrences }) => visibleCount(screen.text, needle) > baselineOccurrences)
           .map(({ needle }) => promptGuard(screen.text, needle))
           .find(Boolean) ?? "";
+    if (!expectedPrompt && opts.renderedPrompt) {
+      const rendered = screen.hash !== baseline.hash ? opts.renderedPrompt(baseline.text, screen.text) : "";
+      if (rendered && previousRender === screen.hash && screen.text.includes(rendered) && !baseline.text.includes(rendered)) {
+        expectedPrompt = rendered;
+      }
+      previousRender = rendered ? screen.hash : undefined;
+    }
     if (expectedPrompt) {
       if (opts.isActive && !opts.isActive()) return "stalled";
       await opts.sendEnter({ expectedPrompt, expectedSignature: screen.hash });

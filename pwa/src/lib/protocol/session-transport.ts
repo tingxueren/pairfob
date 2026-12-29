@@ -127,6 +127,7 @@ export function validateEstablishedFWD(frame: Frame, routeId: Uint8Array): void 
 /** RPC and push semantics shared by relay and P2P frame adapters. */
 export class SessionTransport {
   private pending = new Map<string, Pending>();
+  private lastRefusal?: { op: string; code: string; at: number };
   // Requests that already timed out client-side but whose successful response
   // must still be observed: a late WorkspaceMediaOpen needs its remote handle
   // closed so the daemon does not leak the open media handle after our deadline.
@@ -518,7 +519,17 @@ export class SessionTransport {
       this.releaseBulk(pending);
       this.dropLate(message.id);
       if (message.ok) pending.resolve(message.result);
-      else pending.reject(new ProtocolError(message.error.code, message.error.message));
+      else {
+        const { code } = message.error;
+        pending.reject(new ProtocolError(code, message.error.message));
+        const at = performance.now();
+        const previous = this.lastRefusal;
+        if (previous?.op !== pending.op || previous.code !== code || at - previous.at >= 1500) {
+          this.lastRefusal = { op: pending.op, code, at };
+          recordConnectionDiagnostic({ event: "rpc_refused", reason: pending.op, code, transport: this.kind,
+            hidden: this.hidden, pending_rpcs: this.pending.size, elapsed_ms: at - pending.startedAt });
+        }
+      }
     } catch (error) {
       this.disconnect(error instanceof ProtocolError ? error : new ProtocolError("bad_message", String(error)));
       this.channel.close(1002, "bad session frame");

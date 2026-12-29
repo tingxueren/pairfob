@@ -301,7 +301,7 @@ func (e *Engine) runTerminalCommand(s *sess, id, operationID, terminalID string,
 	for key, value := range auditFields {
 		fields[key] = value
 	}
-	e.audit(auditOp, fields)
+	e.auditAction(s, id, auditOp, fields)
 	e.reply(s, id, map[string]any{"operation_id": operationID, "terminal_id": terminalID, "accepted_seq": sequence, "duplicate": false})
 }
 

@@ -13,7 +13,7 @@ import {
   setComposeLive as writeComposeLive,
 } from "../compose-store";
 import { committedEdit } from "../compose-ime";
-import { markPaneSubmitted } from "../../dashboard/catalog-store";
+import { markPaneSubmitted, selectedAgent } from "../../dashboard/catalog-store";
 import { clearNotice, clearNoticeForScope, captureNoticeScope, noticeScopeIsCurrent, showError } from "../../../app/notices-store";
 import { setPaneComposeLive } from "../../settings/preferences-store";
 import { haptic } from "../../../lib/dom";
@@ -543,9 +543,11 @@ async function submitMessage(paths: readonly string[], allowBareEnter: boolean, 
       sizeCompose(field);
       syncSendButton();
     }) : () => {};
+    const isCodex = () => selectedAgent()?.agent === "codex";
+    const codexImages = paths.length && isCodex() && paths.every(path => /\.(?:png|jpe?g|webp)$/i.test(path));
     const outcome = await guardedSubmit(session, paneId, text, isActive, reserve, () => {
       if (paths.length && ownsSubmit()) markSentAttachments();
-    });
+    }, paths.length, codexImages ? { body: draft.trimEnd(), isCodex } : undefined);
     if (!ownsSubmit()) return;
     if (outcome === "cancelled") {
       clearNoticeForScope(noticeScope);

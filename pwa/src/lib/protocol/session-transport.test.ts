@@ -539,6 +539,29 @@ describe("late TerminalOpen replies", () => {
 });
 
 describe("client deadline diagnostics", () => {
+  test("a refusal preserves the operation but not the payload, error message or target", async () => {
+    const { c2s, s2c, route } = keys();
+    const channel = new MockChannel();
+    const transport = openTransport(channel, c2s, s2c, route);
+    const opener = new Direction(new Uint8Array(32).fill(7), DIR_C);
+    const server = new Direction(new Uint8Array(32).fill(7), DIR_S);
+    const before = connectionDiagnostics().length;
+    for (let index = 0; index < 2; index++) {
+      const response = transport.rpc("TerminalScroll", { terminal_id: "private-terminal" });
+      const request = JSON.parse(new TextDecoder().decode(opener.open(route, channel.fwd()[index].payload)));
+      channel.deliver({ version: 1, typ: Typ.FWD, flags: 0, routeId: route,
+        payload: server.seal(route, new TextEncoder().encode(JSON.stringify({
+          v: 1, id: request.id, ok: false, error: { code: "unsupported", message: "private detail" },
+        }))),
+      });
+      await expect(response).rejects.toMatchObject({ code: "unsupported" });
+    }
+    const records = connectionDiagnostics().slice(before);
+    expect(records).toEqual([expect.objectContaining({ event: "rpc_refused", reason: "TerminalScroll", code: "unsupported" })]);
+    expect(JSON.stringify(records)).not.toContain("private");
+    transport.close();
+  });
+
   test("a read that gives up at its deadline leaves the op and its budget", async () => {
     const { c2s, s2c, route } = keys();
     const transport = openTransport(new MockChannel(), c2s, s2c, route);

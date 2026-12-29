@@ -4,13 +4,15 @@ import { act, createElement, Fragment } from "react";
 import { renderReact, unmountReact } from "../../../../test-support/react-harness";
 import { appRoot } from "../../../app/dom-root";
 import { setPhase } from "../../connection/connection-store";
+import { applyCapabilities, clearCapabilities } from "../../operations/capabilities-store";
+import { NO_OPERATION_CAPABILITIES } from "../../../lib/operations";
 import { setScreen } from "../../../app/navigation-store";
 import { applyPaneRead, livePaneText, selectPane, setFullTerminal } from "../session-store";
 import { attachLiveSession } from "../../computers/catalog-store";
 import { bindPaneRefresh } from "../../connection/refresh-request";
 import { sendPage, syncPagePending } from "./keys";
 import { guidedScrollController } from "./guided-scroll";
-import { pageScrollLines, sendGuidedTuiScroll } from "./term";
+import { guidedCapturePan, pageScrollLines, sendGuidedTuiScroll } from "./term";
 import { SessionScrollRail } from "./session-scroll";
 import { SessionTerminal } from "./session-terminal";
 import type { LiveSession } from "../../../lib/protocol/client";
@@ -62,6 +64,7 @@ afterEach(() => {
   // notify a still-mounted subscriber outside act. The original facade writes
   // only marked dirty, so the order change is behavior-neutral teardown.
   unmountReact();
+  clearCapabilities();
   attachLiveSession(null);
   selectPane("");
   setScreen("home");
@@ -70,6 +73,33 @@ afterEach(() => {
 });
 
 describe("react session scroll rail", () => {
+  test("Core keeps arrows and boundary gestures local, including a one-screen pane", async () => {
+    const calls: string[] = [];
+    setPhase("live");
+    setScreen("pane");
+    selectPane("p1");
+    applyPaneRead("ready", "");
+    applyCapabilities({ ...NO_OPERATION_CAPABILITIES, terminal_client_scroll: true }, []);
+    attachLiveSession(live({
+      terminalOpen: async () => { calls.push("open"); },
+      sendKeys: async () => { calls.push("keys"); },
+      sendText: async () => { calls.push("text"); },
+    }) as unknown as LiveSession);
+    renderReact(createElement(SessionTerminal));
+    const term = appRoot().querySelector<HTMLElement>(".term")!;
+    Object.defineProperties(term, { scrollHeight: { value: 400, configurable: true }, clientHeight: { value: 200 } });
+    term.scrollTop = 200;
+    expect(guidedCapturePan(-40)).toBeFalse();
+    await act(() => sendGuidedTuiScroll("up", 3));
+    expect(term.scrollTop).toBeLessThan(200);
+    term.scrollTop = 0;
+    expect(guidedCapturePan(40)).toBeFalse();
+    Object.defineProperty(term, "scrollHeight", { value: 200 });
+    expect(guidedCapturePan(-40)).toBeFalse();
+    await act(() => sendGuidedTuiScroll("down", 3));
+    expect(calls).toEqual([]);
+  });
+
   test("outer arrows send mouse-wheel TerminalScroll instead of cursor keys", async () => {
     const scrolls: Array<Record<string, unknown>> = [];
     const keys: string[][] = [];

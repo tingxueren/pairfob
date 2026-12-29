@@ -27,7 +27,13 @@ const (
 )
 
 func (e *Engine) reply(s *sess, id string, result any) bool {
-	return e.sendRPCResult(s, id, result, false)
+	sent := e.sendRPCResult(s, id, result, false)
+	code := ""
+	if !sent {
+		code = "reply_not_sent"
+	}
+	e.finishRPCDiagnostic(s, id, code, "")
+	return sent
 }
 
 // replyMediaAuthorized sends a media result, but performs a final BOUNDED owner
@@ -120,6 +126,7 @@ func (e *Engine) sendRPCResult(s *sess, id string, result any, media bool) bool 
 }
 
 func (e *Engine) replyErr(s *sess, id, code, message string) {
+	defer e.finishRPCDiagnostic(s, id, code, message)
 	if utf8.RuneCountInString(message) > 512 {
 		message = string([]rune(message)[:512])
 	}

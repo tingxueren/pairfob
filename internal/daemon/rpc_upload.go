@@ -555,7 +555,7 @@ func (e *Engine) rpcUploadCommit(s *sess, id string, params json.RawMessage, v2 
 		entry.armFinalExpiry(e)
 		result := e.uploadResult(entry)
 		entry.finalizeReceipts(p.OperationID, fingerprint, result)
-		e.audit("workspace_upload_commit", map[string]any{
+		e.auditAction(s, id, "workspace_upload_commit", map[string]any{
 			"device_id": s.deviceID, "operation_id": p.OperationID, "path": entry.finalPath,
 			"size": entry.size, "sha256": entry.sha256,
 		})

@@ -17,6 +17,7 @@ export type AnalyticsSink = {
 
 export type MetricsEnv = {
   METRICS?: AnalyticsSink;
+  METRICS_MODE?: string;
   BUILD?: string;
 };
 
@@ -93,11 +94,15 @@ function emit(env: MetricsEnv | undefined, point: Point): void {
   inc(event, point.n ?? 1);
   if (result) inc(`${event}.${result}`, point.n ?? 1);
   else if (dim) inc(`${event}.${dim}`, point.n ?? 1);
-  const blobs = [event, result, dim, sanitizeLabel(point.extra), sanitizeLabel(buildOf(env ?? {}))];
+  const aggregate = env?.METRICS_MODE === "aggregate";
+  const build = buildOf(env ?? {});
+  const revision = aggregate ? /^tingxueren\/([a-f0-9]{12,40})\//.exec(build)?.[1] : undefined;
+  const version = revision ?? sanitizeLabel(build);
+  const blobs = [event, result, dim, sanitizeLabel(point.extra), version];
   let recorded = false;
   try {
     env?.METRICS?.writeDataPoint({
-      indexes: [sanitizeIndex(point.daemonId)],
+      indexes: [aggregate ? event : sanitizeIndex(point.daemonId)],
       blobs,
       doubles: [point.n ?? 1, point.bytes ?? 0, point.ms ?? 0],
     });
@@ -111,6 +116,7 @@ function emit(env: MetricsEnv | undefined, point: Point): void {
   console.log(
     JSON.stringify({
       kind: "pairfob",
+      ...(aggregate ? { build: version } : {}),
       event,
       result,
       dim: sanitizeLabel(point.dim),
@@ -147,6 +153,10 @@ export function observeBeacon(env: MetricsEnv, name: string, result = "", extra 
 export function observeFwd(env: MetricsEnv, bytes: number, daemonId = ""): void {
   inc("fwd_frames");
   counters.fwd_bytes = (counters.fwd_bytes ?? 0) + bytes;
+  if (env.METRICS_MODE === "aggregate") {
+    inc("fwd");
+    return;
+  }
   emit(env, { event: "fwd", daemonId, n: 1, bytes, log: false });
 }
 
@@ -229,7 +239,7 @@ export function adminStatsBody(
     ok: true,
     counters: snapshot(),
     sampled_ws: sampledWs,
-    note: "isolate counters are per-Worker; durable series are Analytics Engine dataset pairfob. live websocket count is sampled from Durable Object getWebSockets()",
+    note: "isolate counters are per-Worker; durable series use the METRICS Analytics Engine binding. live websocket count is sampled from Durable Object getWebSockets()",
     ...extra,
   };
 }

@@ -30,6 +30,7 @@ func sessionTraceRead(op string) bool {
 }
 
 func (e *Engine) dispatchQueued(s *sess, request rpcRequest) {
+	e.startRPCDiagnostic(s, request)
 	if sessionRead(request.op) && !request.receivedAt.IsZero() && time.Since(request.receivedAt) >= sessionReadBudget {
 		e.replyErr(s, request.id, "backpressure", "read expired before execution")
 		return

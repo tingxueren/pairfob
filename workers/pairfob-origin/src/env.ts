@@ -4,6 +4,7 @@ export interface Env {
   PAIRING_INDEX: DurableObjectNamespace;
   ASSETS?: Fetcher;
   METRICS?: AnalyticsEngineDataset;
+  METRICS_MODE?: string;
   OPERATOR_TOKEN: string;
   IP_HASH_PEPPER: string;
   BUILD?: string;

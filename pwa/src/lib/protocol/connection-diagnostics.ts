@@ -29,6 +29,24 @@ export type ConnectionDiagnostic = ConnectionDetails & {
   invalid_count?: number;
   other_origin_count?: number;
   notification_id?: number;
+  submit_at?: number;
+  baseline_ms?: number;
+  send_text_ms?: number;
+  echo_ms?: number;
+  enter_ms?: number;
+  first_change_ms?: number;
+  max_read_ms?: number;
+  last_read_code?: string;
+  image_check?: string;
+  text_acked?: boolean;
+  enter_attempted?: boolean;
+  screen_truncated?: boolean;
+  attachment_count?: number;
+  echo_reads?: number;
+  echo_read_errors?: number;
+  screen_changed?: boolean;
+  image_marker_added?: boolean;
+  client_scroll?: boolean;
 };
 /** One row per hour, event and code. The detail ring rolls over; a day does not. */
 export type DiagnosticCount = { hour: number; event: string; code?: string; count: number };
@@ -37,6 +55,15 @@ const LIMIT = 600;
 const TTL = 24 * 60 * 60 * 1000;
 const BUCKET_MS = 60 * 60 * 1000;
 const TOKENS = new Set((
+  "rpc_refused TerminalInput TerminalResize TerminalClose PromptAgent AgentInspect AgentTraceModelSummary AgentQuota AgentQuotaV2 AgentQuotaStream " +
+  "RenamePane RenameTab RenameWorkspace ClosePane CloseTab CloseWorkspace CreateConversation CreateTab SplitPane ListSessions ResizePane SwapPane ZoomPane " +
+  "WorkspaceUploadBegin WorkspaceUploadWrite WorkspaceUploadStatus WorkspaceUploadCommit WorkspaceUploadCancel " +
+  "WorkspaceUploadBeginV2 WorkspaceUploadWriteV2 WorkspaceUploadStatusV2 WorkspaceUploadCommitV2 WorkspaceUploadCancelV2 " +
+  "guided_start guided_text_acked guided_waiting guided_local_scroll boundary arrow up down " +
+  "image_pending image_body_ineligible image_count_mismatch image_old_prompt image_body_mismatch " +
+  "image_sequence_mismatch image_extra_rows image_candidate image_matched " +
+  "guided_sent guided_stalled guided_cancelled guided_failed guided_scroll_failed TerminalOpen TerminalScroll " +
+  "baseline SendText verify_echo SendKeys inactive invalid_screen unchanged_screen unverified_echo read_failed matched pane_not_found " +
   "notify_sw_active notify_sw_shown notify_sw_click notify_sw_clients notify_sw_selected notify_sw_message notify_sw_ack " +
   "notify_sw_focus notify_sw_navigate notify_sw_client_error notify_sw_open notify_sw_error captured sent missing " +
   "notify_local_post notify_local_cancel notify_received notify_deferred notify_dispatch notify_resolve notify_open_result notify_error notify_settled " +
@@ -81,18 +108,21 @@ export function sanitizeConnectionDiagnostic(input: unknown, now: number): Conne
   const source = input as Record<string, unknown>;
   if (typeof source.at !== "number" || !Number.isFinite(source.at) || source.at < now - TTL || source.at > now + 60_000) return null;
   const out: Record<string, unknown> = { at: source.at };
-  for (const key of ["event", "reason", "transport", "code", "ice_state", "peer_state", "channel_state", "phase", "previous_phase"]) {
+  for (const key of ["event", "reason", "transport", "code", "ice_state", "peer_state", "channel_state", "phase", "previous_phase", "last_read_code", "image_check"]) {
     if (typeof source[key] === "string") out[key] = TOKENS.has(source[key]) ? source[key] : "other";
   }
   if (!out.event) return null;
   if (typeof source.pwa_asset === "string" && assetPattern.test(source.pwa_asset)) out.pwa_asset = source.pwa_asset;
   if (typeof source.route_id === "string" && /^[a-f0-9]{32}$/.test(source.route_id)) out.route_id = source.route_id;
   for (const key of ["buffered_bytes", "ws_code", "pending_rpcs", "pong_wait_ms", "connect_id", "elapsed_ms", "recovery_id", "recovery_elapsed_ms",
-    "stored_count", "usable_count", "invalid_count", "other_origin_count", "notification_id"]) {
+    "submit_at", "baseline_ms", "send_text_ms", "echo_ms", "enter_ms", "first_change_ms", "max_read_ms",
+    "stored_count", "usable_count", "invalid_count", "other_origin_count", "notification_id", "attachment_count", "echo_reads", "echo_read_errors"]) {
     const value = source[key];
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) out[key] = Math.round(value);
   }
-  for (const key of ["hidden", "ws_clean"]) if (typeof source[key] === "boolean") out[key] = source[key];
+  for (const key of ["hidden", "ws_clean", "screen_changed", "image_marker_added", "client_scroll", "text_acked", "enter_attempted", "screen_truncated"]) {
+    if (typeof source[key] === "boolean") out[key] = source[key];
+  }
   return out as ConnectionDiagnostic;
 }
 

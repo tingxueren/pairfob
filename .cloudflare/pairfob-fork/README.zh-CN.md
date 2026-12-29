@@ -43,3 +43,56 @@ PWA 的 iOS 主屏幕布局修复移植自 `0b0d6436`，保留 fork 的视口通
 手动构建/部署在 dorm-dev 的 ~/Work/Git/pairfob 执行，先通过 build.sh，
 再使用获授权的 Cloudflare 环境执行 deploy.sh。不要用上游 wrangler.jsonc
 替代本目录配置，它指向不同实例。
+
+## 故障定位
+
+先记下故障发生时间和时区、操作类型、所连电脑。三端日志用时间和阶段对照，
+不能将时间相近当成同一条消息的投递证明。手机和电脑都有可能直连，
+Worker 看不到加密消息内容，不能用转发量判断是否按过 Enter。
+
+- 手机：不要先关标签页或清站点数据。打开设置 → 诊断 → 导出连接诊断。
+  浏览器记录覆盖当前标签页最近 24 小时、至多 600 条，另有按小时计数。
+  用 `submit_at`（Unix 毫秒）关联 `guided_start`、`guided_text_acked`、
+  `guided_waiting`（等待期间的采样）及最终 `guided_sent/stalled/cancelled/failed`。
+  `image_check` 是图片回显检查，`image_matched` 表示已确认折叠后的输入，
+  `enter_attempted` 只表示尝试提交。`rpc_refused` 的 `reason` 是请求类型，
+  `code` 是错误码。`guided_local_scroll` 表示本地处理，`guided_scroll_failed`
+  区分打开和远端滚动失败。只在本机导出，不自动把这些明细上传给 Worker。
+- 电脑：在实际运行 Pairfob 的电脑或 Pod 上查状态目录中的 `audit.log`
+  和轮转文件 `audit.log.1`。只筛选需要的字段，原文件包含本地身份、路径等信息，
+  不要把整个文件发给其他人。下例显示最近的操作摘要（时间为 UTC）：
+
+  ```bash
+  jq -c 'select(.rpc != null) | {ts,op,rpc,code,guard,transport,queue_ms,elapsed_ms}' \
+    ~/.config/pairfob/audit.log | tail -50
+  ```
+
+  对输入、终端、常用读屏及附件请求，`rpc_failed` 表示错误或响应发送失败，
+  `rpc_slow` 记录耗时至少一秒的成功响应。`elapsed_ms` 包含 `queue_ms`；
+  常规动作在现有审计事件中记录到动作完成时的耗时。连续重复故障限频，
+  `reply_not_sent`、`unknown_outcome` 均不能当成未执行，先刷新核对，不要自动重发。
+- Cloudflare：只查 `pairfob-fork`。发布前确认账户已启用 Analytics Engine，
+  构建凭据允许部署绑定，查询凭据有 Worker 日志或 Analytics 读取权限。
+  核对[脚本设置](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/settings/methods/get/)
+  可用目标账户的 `Workers Scripts Read`；查询 [Analytics Engine SQL](https://developers.cloudflare.com/analytics/analytics-engine/sql-api/)
+  需要 `Account Analytics Read`。域名查询成功不代表可读 Worker，设置接口
+  返回 `403 / 10000` 时不能断言日志未开启。也可以在控制台检查该 Worker 的 Settings → Observability。
+  Workers Logs 持久化应用事件和异常，不开启逐请求 invocation 日志。
+  按时间、`kind=pairfob`、`event`、`build` 过滤；关注 `hello_reject`、
+  `error` 和 `ws_close`。Analytics Engine 使用独立 `pairfob_fork` 数据集，
+  索引是事件名，不按 daemon 或授权标识建索引。`blob1` 到 `blob5` 为事件、结果、
+  维度、附加分类和构建版本；`double1` 到 `double3` 为次数、字节和耗时（毫秒）。
+  `relay_frame` 按 1/256 采样，前两个数值已按比例折算，不能再次乘以 256。
+  例如在 Analytics Engine SQL 中汇总最近一小时的连接事件：
+
+  ```sql
+  SELECT blob1, blob2, blob3, blob5, SUM(_sample_interval * double1) AS events
+  FROM pairfob_fork
+  WHERE timestamp > NOW() - INTERVAL '1' HOUR
+    AND blob1 IN ('ws_open', 'ws_close', 'hello_reject', 'error')
+  GROUP BY blob1, blob2, blob3, blob5
+  ORDER BY events DESC
+  ```
+
+诊断文件仍含时间、版本和部分连接标识，应只通过可信渠道提供。构建 dry-run
+只能确认本地配置；实际日志保留期、配额、费用和数据写入需在发布后到对应账户核对。

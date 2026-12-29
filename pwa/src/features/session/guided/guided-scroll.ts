@@ -1,4 +1,6 @@
 import type { LiveSession, SessionEvent } from "../../../lib/protocol/client";
+import { recordConnectionDiagnostic } from "../../../lib/protocol/connection-diagnostics";
+import { ProtocolError } from "../../../lib/protocol/errors";
 import { registerLivePath } from "./live-order";
 
 export const GUIDED_SCROLL_IDLE_MS = 1_500;
@@ -7,6 +9,7 @@ type ScrollSession = Pick<LiveSession, "terminalOpen" | "terminalScroll" | "term
 
 export type GuidedScrollTarget = {
   current?: () => boolean;
+  clientScroll?: boolean;
   session: ScrollSession;
   paneId: string;
   cols: number;
@@ -39,6 +42,7 @@ export class GuidedScrollController {
   private active: ActiveBridge | null = null;
   private opening: OpeningBridge | null = null;
   private version = 0;
+  private lastFailure?: { phase: string; code: string; clientScroll?: boolean; at: number };
   private idleTimer: Timer | null = null;
   /** Scrolls asked for and not yet written: the bridge is opening, or an earlier scroll is in flight. */
   private unwritten = 0;
@@ -87,7 +91,10 @@ export class GuidedScrollController {
       });
       bridge.tail = request.then(
         () => undefined,
-        () => this.dropBridge(bridge, true),
+        (error) => {
+          this.dropBridge(bridge, true);
+          this.recordFailure("TerminalScroll", target, error);
+        },
       );
       await request;
       if (this.active === bridge && bridge.activity === activity) this.scheduleIdleRelease(bridge);
@@ -127,6 +134,16 @@ export class GuidedScrollController {
     this.reset(true);
   }
 
+  private recordFailure(phase: "TerminalOpen" | "TerminalScroll", target: GuidedScrollTarget, error: unknown): void {
+    const code = error instanceof ProtocolError ? error.code : "unknown";
+    const at = performance.now();
+    const previous = this.lastFailure;
+    if (previous?.phase === phase && previous.code === code && previous.clientScroll === target.clientScroll
+      && at - previous.at < GUIDED_SCROLL_IDLE_MS) return;
+    this.lastFailure = { phase, code, clientScroll: target.clientScroll, at };
+    recordConnectionDiagnostic({ event: "guided_scroll_failed", phase, code, client_scroll: target.clientScroll });
+  }
+
   private async ensureBridge(target: GuidedScrollTarget): Promise<ActiveBridge | null> {
     if (this.active?.session === target.session && this.active.paneId === target.paneId && this.active.current?.() !== false) return this.active;
     if (this.opening?.session === target.session && this.opening.paneId === target.paneId) return this.opening.promise;
@@ -146,6 +163,9 @@ export class GuidedScrollController {
       };
       this.active = bridge;
       return bridge;
+    }, (error) => {
+      this.recordFailure("TerminalOpen", target, error);
+      throw error;
     }).finally(() => {
       if (this.opening?.promise === promise) this.opening = null;
     });

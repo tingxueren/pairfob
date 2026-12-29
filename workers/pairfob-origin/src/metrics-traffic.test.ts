@@ -8,6 +8,28 @@ import { ZERO_ROUTE } from "./crypto.ts";
 import { onMessage } from "./room/ws.ts";
 
 describe("bounded relay traffic observability", () => {
+  test("aggregate mode keeps build, close and sampled traffic without device indexes or per-frame writes", () => {
+    const sink = new FakeMetrics();
+    const env = { BUILD: "tingxueren/123456789abc/2026-12-29T00:00:00.000Z", METRICS: sink, METRICS_MODE: "aggregate" };
+    const daemon = "d_" + "ab".repeat(10);
+    const logs: string[] = [];
+    const original = console.log;
+    console.log = line => { logs.push(String(line)); };
+    try {
+      const room = roomMetrics(env, daemon);
+      for (let index = 0; index < 1000; index++) room.fwd(100);
+      expect(sink.points).toHaveLength(0);
+      observeRelayFrame(env, "phone", Typ.FWD, 100, daemon, () => 0);
+      observeClose(env, "other", "phone", daemon, 1234, 1006);
+    } finally { console.log = original; }
+    expect(sink.points).toHaveLength(2);
+    expect(sink.points[0]).toMatchObject({ indexes: ["relay_frame"], doubles: [256, 25600, 0] });
+    expect(sink.points[1]).toMatchObject({ indexes: ["ws_close"], blobs: ["ws_close", "other", "phone", "1006", "123456789abc"] });
+    expect(logs).toHaveLength(1);
+    expect(JSON.parse(logs[0])).toMatchObject({ build: "123456789abc", event: "ws_close", ms: 1234 });
+    expect(JSON.stringify([logs, sink.points])).not.toContain(daemon);
+  });
+
   test("ten thousand frames need fewer than forty telemetry writes and no console logs", () => {
     const sink = new FakeMetrics();
     let draws = 0;

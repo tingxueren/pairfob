@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import type { SessionEvent } from "../../../lib/protocol/client";
+import { connectionDiagnostics } from "../../../lib/protocol/connection-diagnostics";
+import { ProtocolError } from "../../../lib/protocol/errors";
 import { GUIDED_SCROLL_IDLE_MS, GuidedScrollController, type GuidedScrollTarget } from "./guided-scroll";
 
 function terminalId(paneId: string): string {
@@ -43,6 +45,24 @@ async function flush(): Promise<void> {
 }
 
 describe("guided terminal wheel bridge", () => {
+  test("diagnoses open versus scroll refusal without one log per wheel tick or target data", async () => {
+    const controller = new GuidedScrollController();
+    const request = target([], "private-pane");
+    request.clientScroll = true;
+    const before = connectionDiagnostics().length;
+    const failure = new ProtocolError("unsupported", "private error");
+    request.session.terminalScroll = async () => { throw failure; };
+    await expect(controller.scroll(request, "up", 1)).rejects.toBe(failure);
+    await expect(controller.scroll(request, "down", 3)).rejects.toBe(failure);
+    request.session.terminalOpen = async () => { throw failure; };
+    await expect(controller.scroll(request, "up", 3)).rejects.toBe(failure);
+    const records = connectionDiagnostics().slice(before);
+    expect(records).toEqual(["TerminalScroll", "TerminalOpen"].map(phase => expect.objectContaining({
+      event: "guided_scroll_failed", code: "unsupported", client_scroll: true, phase,
+    })));
+    expect(JSON.stringify(records)).not.toContain("private");
+  });
+
   test("calls browser timers with the global receiver", async () => {
     const calls: Array<Record<string, unknown>> = [];
     let scheduled: (() => void) | null = null;

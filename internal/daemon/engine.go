@@ -108,6 +108,7 @@ type sess struct {
 	pingQueue        chan rpcRequest
 	rpcStop          chan struct{}
 	rpcStopOnce      sync.Once
+	rpcEvidence      rpcDiagnostics
 	terminalMu       sync.Mutex
 	terminal         *terminalSlot
 	// epochFailed is set on post-seal send failure so this pointer cannot send
