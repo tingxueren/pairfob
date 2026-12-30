@@ -64,3 +64,18 @@ test("new definitions and edits update earlier blocks instead of leaving stale t
   paint("");
   expect(appRoot().querySelector(".agent-md")).toBeNull();
 });
+
+test("completion preserves the selected code and its backward direction when adding copy controls", () => {
+  const source = "# Heading\n\n```ts\nconst result = 1;\n```\n\nTail";
+  const copy = (): void => {};
+  paint(source, true, copy);
+  const code = appRoot().querySelector(".agent-md pre code")!.firstChild!;
+  const selection = window.getSelection()!;
+  selection.setBaseAndExtent(code, 12, code, 0);
+  const selected = selection.toString();
+  paint(source, false, copy);
+  expect(selection.toString()).toBe(selected);
+  expectSameNode(selection.anchorNode, code);
+  expectSameNode(selection.focusNode, code);
+  expect([selection.anchorOffset, selection.focusOffset]).toEqual([12, 0]);
+});

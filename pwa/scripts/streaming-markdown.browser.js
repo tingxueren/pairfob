@@ -61,11 +61,17 @@ async (page, { name, touch }) => {
     assert(state.stable && state.selected === before.selected, 'updated earlier blocks or lost selection');
     assert(Math.abs(state.y - before.y) < 2, `moved the reading position while appending (${before.y} -> ${state.y})`);
   }
-  await page.evaluate(async () => {
-    getSelection().removeAllRanges();
+  const completedSelection = await page.evaluate(async () => {
+    const code = document.querySelector('.agent-md pre code').firstChild;
+    const selection = getSelection();
+    selection.setBaseAndExtent(code, 12, code, 0);
+    const selected = selection.toString();
     window.markdownFinal = window.markdownSource + ' and **new words**\n\nNext paragraph.\n\nEnd.';
     await window.updateMarkdown(window.markdownFinal, true);
+    return selection.toString() === selected && selection.anchorNode === code && selection.anchorOffset === 12 && selection.focusOffset === 0;
   });
+  assert(completedSelection, 'completion lost code selection or its direction');
+  await page.evaluate(() => getSelection().removeAllRanges());
   assert(await page.locator('.agent-assistant-final').count() === 1, 'reply did not complete');
   assert(await page.locator('.agent-md .md-copy').count() === 18, 'missing or duplicate code copy buttons');
   const copy = page.locator('.agent-md .md-copy').first();

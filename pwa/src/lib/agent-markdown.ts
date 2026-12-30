@@ -1,4 +1,4 @@
-import { marked } from "marked";
+import { marked, type Token } from "marked";
 import remend from "remend";
 import { linkFileText, parseFileReference } from "./file-reference";
 
@@ -103,9 +103,18 @@ export function renderMarkdown(source: string, files = false): string {
 }
 
 /** Render already repaired Markdown through the same sanitizer as complete replies. */
-export function renderMarkdownBody(text: string, files = false): string {
+function renderMarkdownBody(text: string, files = false): string {
+  return sanitizeMarkdown(marked.parse(text, { async: false }), files);
+}
+
+/** Reuse the lexer output for a streaming block instead of parsing its source again. */
+export function renderMarkdownTokens(tokens: Token[], files = false): string {
+  return sanitizeMarkdown(marked.parser(tokens, { async: false }), files);
+}
+
+function sanitizeMarkdown(html: string, files: boolean): string {
   const template = document.createElement("template");
-  template.innerHTML = marked.parse(text, { async: false });
+  template.innerHTML = html;
   scrub(template.content, files);
   if (files) linkFileText(template.content);
   return template.innerHTML;

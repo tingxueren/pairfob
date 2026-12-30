@@ -1,9 +1,9 @@
-import { marked } from "marked";
+import { marked, type Token } from "marked";
 import remend from "remend";
-import { renderMarkdown, renderMarkdownBody } from "./agent-markdown";
+import { renderMarkdown, renderMarkdownTokens } from "./agent-markdown";
 
 export type MarkdownPart = { start: number; html: string };
-type Block = { start: number; end: number };
+type Block = { start: number; end: number; token: Token };
 
 /** Top-level blocks only. Lists, quotes, tables and fenced code stay intact. */
 function blocks(text: string): Block[] | null {
@@ -15,7 +15,7 @@ function blocks(text: string): Block[] | null {
     if (!text.startsWith(token.raw, end)) return null;
     const start = end;
     end += token.raw.length;
-    if (token.type !== "space") result.push({ start, end });
+    if (token.type !== "space") result.push({ start, end, token });
     else if (result.length) result[result.length - 1].end = end;
   }
   return end === text.length ? result : null;
@@ -60,15 +60,15 @@ export function createMarkdownStream(files = false): (source: string, streaming:
     const offset = settled.length;
     const rest = text.slice(offset);
     const complete = rest.slice(0, rest.lastIndexOf("\n") + 1);
-    const closed = blocks(complete);
     const pending = blocks(rest);
+    const closed = pending && pending.length > 1 ? blocks(complete) : [];
     if (!closed || !pending) {
       reset();
       return parts = [{ start: 0, html: renderMarkdown(source, files) }];
     }
     const draw = (block: Block): MarkdownPart => {
       const raw = rest.slice(block.start, block.end);
-      const html = tailCache.get(raw) ?? renderMarkdownBody(raw, files);
+      const html = tailCache.get(raw) ?? renderMarkdownTokens([block.token], files);
       return { start: offset + block.start, html };
     };
     // Only boundaries agreed on by both lexes can be retained. The last

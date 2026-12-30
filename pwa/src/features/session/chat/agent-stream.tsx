@@ -33,7 +33,19 @@ function useCodeCopy(parts: readonly MarkdownPart[], onCopy?: CopyReply) {
   useLayoutEffect(() => {
     const node = root.current;
     if (!node || !onCopy || !node.querySelector("pre")) return;
-    return observeCodeBlocks(node);
+    const selection = node.ownerDocument.getSelection();
+    const held = selection && !selection.isCollapsed && selection.anchorNode && selection.focusNode &&
+      (node.contains(selection.anchorNode) || node.contains(selection.focusNode))
+      ? { anchor: selection.anchorNode, start: selection.anchorOffset, focus: selection.focusNode, end: selection.focusOffset } : null;
+    const stop = observeCodeBlocks(node);
+    // Wrapping a pre for its copy button moves it out of its parent. Browser
+    // ranges follow that removal even though the selected text is unchanged.
+    if (held && held.anchor.isConnected && held.focus.isConnected && selection &&
+      (selection.anchorNode !== held.anchor || selection.anchorOffset !== held.start ||
+        selection.focusNode !== held.focus || selection.focusOffset !== held.end)) {
+      selection.setBaseAndExtent(held.anchor, held.start, held.focus, held.end);
+    }
+    return stop;
     // Reading size can change line overflow without changing the reply width.
   }, [parts, onCopy, size]);
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
