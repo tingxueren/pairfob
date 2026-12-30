@@ -1,6 +1,6 @@
 import { captureFileLinkOwner, openChatFile, openTurnChanges } from "../../workspace/file-links";
 import { useLayoutEffect, useMemo, useRef, useState, memo, type MouseEvent, type ReactNode, type Ref } from "react";
-import { renderMarkdown } from "../../../lib/agent-markdown";
+import { createMarkdownStream, type MarkdownPart } from "../../../lib/agent-markdown-stream";
 import { groupAgentTurns, replyText, submittedText, turnKey, type AgentTurn } from "../../../lib/agent-trace-view";
 import { pendingAsk, splitTurn, stepObject, turnOutcome, turnSpan, type TurnRef } from "../../../lib/agent-trace-steps";
 import type { AgentTraceItem } from "../../../lib/operations";
@@ -21,28 +21,21 @@ export { copiedCode } from "./code-block-layout";
 /** Copies `text`; resolves true once it is on the clipboard, so the pressed button can say so. */
 type CopyReply = (text: string, what?: "reply" | "code") => unknown;
 
-/**
- * Give each code block in a sanitized reply its own copy button. The reply's
- * HTML is not React-managed, so the buttons are added after it is set and
- * handled by one delegated click.
- *
- * `markup` is the object to hand React, the same one for the same HTML. React
- * writes `innerHTML` again whenever that object is a new one, not when the
- * string in it changes: a fresh `{ __html }` on every render threw the buttons
- * away on the first re-render after they were added (and with them whatever
- * the reader had selected in the reply), and nothing put them back.
- */
-function useCodeCopy(html: string, onCopy?: CopyReply) {
+/** Stable parts keep their DOM and selection while the reply's end grows. */
+const MarkdownBlock = memo(function MarkdownBlock({ html }: { html: string }) {
+  const markup = useMemo(() => ({ __html: html }), [html]);
+  return <div className="agent-md-part" dangerouslySetInnerHTML={markup} />;
+});
+
+function useCodeCopy(parts: readonly MarkdownPart[], onCopy?: CopyReply) {
   const root = useRef<HTMLDivElement>(null);
   const size = useDrawnChatSize();
-  const markup = useMemo(() => ({ __html: html }), [html]);
   useLayoutEffect(() => {
     const node = root.current;
     if (!node || !onCopy || !node.querySelector("pre")) return;
     return observeCodeBlocks(node);
-    // A reading-size step redraws the words without moving the reply's edge, so
-    // the width observer never fires: the one-row decision has to be remeasured here.
-  }, [markup, onCopy, size]);
+    // Reading size can change line overflow without changing the reply width.
+  }, [parts, onCopy, size]);
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     const button = (event.target as Element).closest?.<HTMLElement>(".md-copy");
     const code = button?.parentElement?.querySelector("pre");
@@ -51,7 +44,7 @@ function useCodeCopy(html: string, onCopy?: CopyReply) {
       if (copied === true && button.isConnected) confirmCopyOn(button, t("reply.copyCode"), t("reply.copied"), t("chat.copiedCode"));
     });
   };
-  return { root, markup, onClick };
+  return { root, onClick };
 }
 type TraceAnchor = { key: string; ordinal: number; ordinalFromEnd: number };
 /** A step tapped in a card: the card's steps and where to find the turn again. */
@@ -71,10 +64,9 @@ function AssistantReply({ items, final, anchor, part, onCopy }: {
 }) {
   const [fileOwner] = useState(captureFileLinkOwner);
   const text = replyText(items);
-  // A page of older history re-renders every turn, and a turn that gained a step
-  // re-renders its reply: the words are parsed once for the text that carries them.
-  const html = useMemo(() => renderMarkdown(text, true), [text]);
-  const code = useCodeCopy(html, final ? onCopy : undefined);
+  const [markdown] = useState(() => createMarkdownStream(true));
+  const parts = useMemo(() => markdown(text, !final), [markdown, text, final]);
+  const code = useCodeCopy(parts, final ? onCopy : undefined);
   // The turn ended on this reply: its actions come in after the card above has folded.
   const finished = useTurned(final);
   // A record can carry an empty text (an agent that only called tools, or a
@@ -89,7 +81,7 @@ function AssistantReply({ items, final, anchor, part, onCopy }: {
         event.preventDefault();
         void openChatFile(link.getAttribute('data-file-ref')!, fileOwner);
       } else code.onClick(event);
-    }} dangerouslySetInnerHTML={code.markup} />
+    }}>{parts.map(part => <MarkdownBlock key={part.start} html={part.html} />)}</div>
     {final && <ReplyActions text={text} onCopy={onCopy} arriving={finished} />}
   </article>;
 }

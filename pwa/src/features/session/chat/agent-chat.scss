@@ -365,8 +365,9 @@ html.page-zoomed .agent-stream { touch-action: pan-y pinch-zoom; }
   transition: color var(--dur-3) var(--ease);
 }
 
-.agent-md > :first-child { margin-top: 0; }
-.agent-md > :last-child { margin-bottom: 0; }
+.agent-md-part { display: contents; }
+.agent-md > .agent-md-part:first-child > :first-child { margin-top: 0; }
+.agent-md > .agent-md-part:last-child > :last-child { margin-bottom: 0; }
 
 /* The reply is open prose, not a card: no edge, ground or lift. A finding
    already speaks in this voice, so both read as the agent's words in the flow. */

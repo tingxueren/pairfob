@@ -99,9 +99,14 @@ export function renderMarkdown(source: string, files = false): string {
   const key = `${files ? "files:" : "text:"}${text}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
+  return remember(key, renderMarkdownBody(remend(text), files));
+}
+
+/** Render already repaired Markdown through the same sanitizer as complete replies. */
+export function renderMarkdownBody(text: string, files = false): string {
   const template = document.createElement("template");
-  template.innerHTML = marked.parse(remend(text), { async: false });
+  template.innerHTML = marked.parse(text, { async: false });
   scrub(template.content, files);
   if (files) linkFileText(template.content);
-  return remember(key, template.innerHTML);
+  return template.innerHTML;
 }
