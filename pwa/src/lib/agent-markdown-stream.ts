@@ -23,8 +23,9 @@ function blocks(text: string): Block[] | null {
 
 /**
  * One reply owns its settled blocks and the small cache for its growing end.
- * Only complete lines can settle a block, and their last block stays open for
- * setext headings, table delimiters, list continuations and indented code.
+ * Only blank-line boundaries between completed top-level blocks can settle.
+ * Marked can reinterpret several adjacent blocks as one setext heading, so
+ * retaining just the last completed-line block is insufficient.
  *
  * Repair still sees the whole document. If it changes any settled source we
  * discard that split. HTML and reference definitions also use the whole
@@ -74,8 +75,13 @@ export function createMarkdownStream(files = false): (source: string, streaming:
     // Only boundaries agreed on by both lexes can be retained. The last
     // completed-line block can still gain syntax from the unfinished line.
     const boundary = closed.length > 1 ? closed[closed.length - 1].start : 0;
-    const fixed = pending.filter(block => block.end <= boundary);
-    const mutable = pending.slice(fixed.length);
+    let fixedCount = 0;
+    for (let index = 0; index < pending.length && pending[index].end <= boundary; index++) {
+      const block = pending[index];
+      if (/\n[ \t]*\n[ \t\n]*$/.test(rest.slice(block.start, block.end))) fixedCount = index + 1;
+    }
+    const fixed = pending.slice(0, fixedCount);
+    const mutable = pending.slice(fixedCount);
     const newHead = fixed.map(draw);
     const newTail = mutable.map(draw);
     head = [...head, ...newHead];

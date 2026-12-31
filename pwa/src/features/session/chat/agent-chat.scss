@@ -366,7 +366,9 @@ html.page-zoomed .agent-stream { touch-action: pan-y pinch-zoom; }
 }
 
 .agent-md-part { display: contents; }
+.agent-md > :first-child,
 .agent-md > .agent-md-part:first-child > :first-child { margin-top: 0; }
+.agent-md > :last-child,
 .agent-md > .agent-md-part:last-child > :last-child { margin-bottom: 0; }
 
 /* The reply is open prose, not a card: no edge, ground or lift. A finding

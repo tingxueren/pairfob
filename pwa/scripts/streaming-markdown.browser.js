@@ -97,5 +97,26 @@ async (page, { name, touch }) => {
   });
   assert(result.overflow <= 1 && result.contained, 'code or table escaped the reply width');
   assert(result.files === 18 && result.mutations === 0 && !result.errors.length, 'file links, unintended send or fixture errors');
-  return { ...result, stableSelection:true, stableReadingPosition:true, codeCopies:18, clipboard:'QA stub, exact content checked' };
+  const checkDocumentEdges = async selector => {
+    const body = page.locator(selector);
+    await body.waitFor();
+    const edges = await body.evaluate(root => ({
+      heading:root.firstElementChild.tagName,
+      top:getComputedStyle(root.firstElementChild).marginTop,
+      bottom:getComputedStyle(root.lastElementChild).marginBottom,
+    }));
+    assert(edges.heading === 'H1' && edges.top === '0px' && edges.bottom === '0px', 'direct Markdown document lost edge margins');
+  };
+  await page.evaluate(() => window.qa.setScene('workspace-markdown'));
+  await press(page.locator('.workspace-preview-switch button').first());
+  await checkDocumentEdges('.workspace-markdown-body');
+  await page.evaluate(async () => {
+    await window.qa.setScene('chat-complete');
+    const { openStepSheet } = await import('/src/features/session/chat/step-sheet.tsx');
+    openStepSheet('w1:p1', {type:'assistant',text:'# Edge title\n\nLast paragraph.'}, true);
+    await window.qa.render();
+  });
+  await checkDocumentEdges('.step-sheet[open] .agent-md');
+  await page.keyboard.press('Escape');
+  return { ...result, stableSelection:true, stableReadingPosition:true, codeCopies:18, documentEdges:true, clipboard:'QA stub, exact content checked' };
 }

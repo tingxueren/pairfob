@@ -67,3 +67,22 @@ test("late definitions resolve links in earlier paragraphs and never retain unsa
   expect(html).not.toContain("javascript:");
   expect(html).toBe(renderMarkdown(`${source}\n\n[ref]: javascript:alert(1)`, true));
 });
+
+test("setext headings can reinterpret several adjacent blocks until a blank-line boundary", () => {
+  for (const marker of ["***", "---", "___"]) for (const underline of ["===", "---"]) {
+    const source = `Intro\n${marker}\nHeading\n${underline}\n\nBody\n\nTail`;
+    const update = createMarkdownStream(true);
+    for (let end = 1; end <= source.length; end++) {
+      const text = source.slice(0, end);
+      expect(update(text, true).map(part => part.html).join(""), `${marker}/${underline}, prefix ${end}`)
+        .toBe(renderMarkdown(text, true));
+    }
+    expect(update(source, false).map(part => part.html).join("")).toBe(renderMarkdown(source, true));
+    // A poll may deliver the divider before its setext underline, rather than
+    // one character at a time. Completion must not retain that earlier parse.
+    const batch = createMarkdownStream(true);
+    batch(`Intro\n${marker}\nHeading`, true);
+    const completed = `Intro\n${marker}\nHeading\n${underline}`;
+    expect(batch(completed, false).map(part => part.html).join("")).toBe(renderMarkdown(completed, true));
+  }
+});
