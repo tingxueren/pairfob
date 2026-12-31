@@ -1,4 +1,4 @@
-import { configuredGeneration, DRAFT_PREFERENCE } from "../../../lib/draft-storage";
+import { configuredGeneration, DRAFT_PREFERENCE, draftPreference } from "../../../lib/draft-storage";
 import { checkDraftStorage, disableDraftStorage, enableDraftStorage } from "../../../lib/draft-vault";
 
 export type DraftSettings = {
@@ -9,6 +9,7 @@ export type DraftSettings = {
 
 let status: DraftSettings = { generation: "", busy: false, error: null };
 let operation = 0;
+let loading: Promise<void> | undefined;
 const listeners = new Set<() => void>();
 
 export function draftSettings(): DraftSettings { return status; }
@@ -32,23 +33,26 @@ export function activeDraftGeneration(): string {
   return status.busy || status.error ? "" : status.generation;
 }
 
-async function load(): Promise<void> {
+async function load(initialize = false): Promise<void> {
   const ticket = ++operation;
-  const generation = configuredGeneration();
-  publish({ generation, busy: !!generation, error: null });
-  if (!generation) return;
+  const automatic = initialize && draftPreference() === null;
+  let generation = configuredGeneration();
+  publish({ generation, busy: automatic || !!generation, error: null });
+  if (!automatic && !generation) return;
   try {
-    await checkDraftStorage(generation);
+    if (automatic) generation = await enableDraftStorage(true);
+    else await checkDraftStorage(generation);
     if (ticket === operation) publish({ generation, busy: false, error: null });
   } catch {
-    if (ticket === operation) publish({ generation, busy: false, error: "unavailable" });
+    if (ticket === operation) publish({ generation, busy: false, error: automatic ? null : "unavailable" });
   }
 }
 
 export async function setDraftRecovery(enabled: boolean): Promise<void> {
+  if (loading && status.busy) await loading;
   if (status.busy) return;
   const ticket = ++operation;
-  const previous = status.generation;
+  const previous = configuredGeneration();
   publish({ ...status, busy: true, error: null });
   try {
     if (!enabled) await disableDraftStorage(previous);
@@ -63,12 +67,13 @@ export async function setDraftRecovery(enabled: boolean): Promise<void> {
 
 export function bindDraftSettings(): () => void {
   const refresh = (event: StorageEvent) => {
-    if (!event.key || event.key === DRAFT_PREFERENCE) void load();
+    if (!event.key || event.key === DRAFT_PREFERENCE) loading = load();
   };
   window.addEventListener("storage", refresh);
-  void load();
+  loading = load(true);
   return () => {
     operation++;
+    loading = undefined;
     window.removeEventListener("storage", refresh);
     publish({ generation: "", busy: false, error: null });
   };

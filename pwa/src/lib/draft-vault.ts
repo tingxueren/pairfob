@@ -1,7 +1,7 @@
 import { fitOperationPrompt, OPERATION_INPUT_LIMITS } from "./operations";
 import { identityDigest } from "./pane-bookmark";
 import {
-  configuredGeneration, currentVault, DRAFT_PREFERENCE, DRAFT_TTL, draftRowsChanged, draftTransaction, pruneDrafts,
+  configuredGeneration, currentVault, DRAFT_PREFERENCE, DRAFT_REVOCATION, DRAFT_TTL, draftPreference, draftRowsChanged, draftTransaction, pruneDrafts,
   type SealedDraft, type Vault,
 } from "./draft-storage";
 
@@ -28,36 +28,66 @@ async function unlock(generation: string, prune = false): Promise<CryptoKey> {
 }
 
 export async function checkDraftStorage(generation: string): Promise<void> {
-  const key = await unlock(generation, true);
+  await checkKey(await unlock(generation, true));
+}
+
+async function checkKey(key: CryptoKey): Promise<void> {
   const config = { name: "AES-GCM", iv: random(12) };
   const sealed = await crypto.subtle.encrypt(config, key, bytes.encode("check"));
   const opened = await crypto.subtle.decrypt(config, key, sealed);
   if (new TextDecoder().decode(opened) !== "check") throw new Error("Local draft check failed");
 }
 
-export async function enableDraftStorage(): Promise<string> {
+export async function enableDraftStorage(automatic = false): Promise<string> {
+  const revocation = localStorage.getItem(DRAFT_REVOCATION);
+  const previous = draftPreference();
   const generation = version(random(16));
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-  await draftTransaction<void>("readwrite", ({ meta, rows, vault }, done) => {
-    if (currentVault(vault, configuredGeneration())) throw new Error("Already enabled in another tab");
-    rows.clear();
-    meta.put({ generation, key } satisfies Vault, "key");
-    done();
+  const candidate = await draftTransaction<Vault | null>("readwrite", ({ meta, vault }, done) => {
+    if (currentVault(vault, configuredGeneration())) return done(vault);
+    const probeKey = () => {
+      const probe = `probe:${generation}`;
+      meta.put({ generation, key } satisfies Vault, probe);
+      const read = meta.get(probe);
+      read.onsuccess = () => done(read.result);
+      meta.delete(probe);
+    };
+    if (!automatic) return probeKey();
+    const fresh = meta.get("fresh");
+    fresh.onsuccess = () => {
+      if (draftPreference() !== null) return done(null);
+      if (fresh.result === true && !vault) return probeKey();
+      localStorage.setItem(DRAFT_PREFERENCE, "off");
+      done(null);
+    };
   });
-  try {
+  if (candidate === null) return "";
+  await checkKey(candidate.key);
+  const selected = await draftTransaction<string>("readwrite", ({ meta, rows, vault }, done) => {
+    if (revocation !== localStorage.getItem(DRAFT_REVOCATION)) return done("");
+    if (currentVault(vault, configuredGeneration())) return done(vault.generation);
+    const preference = draftPreference();
+    if (automatic && preference !== null) return done("");
+    if (preference !== previous || candidate.generation !== generation) throw new Error("Draft preference changed");
+    rows.clear();
+    meta.delete("fresh");
+    meta.put(candidate, "key");
+    meta.transaction.addEventListener("abort", () => {
+      if (configuredGeneration() !== generation) return;
+      if (previous === null) localStorage.removeItem(DRAFT_PREFERENCE);
+      else localStorage.setItem(DRAFT_PREFERENCE, previous);
+    });
     localStorage.setItem(DRAFT_PREFERENCE, generation);
-    // Some browsers expose both APIs but cannot round-trip a non-exportable key.
-    await checkDraftStorage(generation);
-    return generation;
-  } catch (error) {
-    await disableDraftStorage(generation);
-    throw error;
-  }
+    done(generation);
+  });
+  if (selected && selected !== candidate.generation) await checkDraftStorage(selected);
+  return selected;
 }
 
 export async function disableDraftStorage(generation: string): Promise<void> {
   if (configuredGeneration() === generation) {
-    try { localStorage.removeItem(DRAFT_PREFERENCE); } catch { /* Still remove the key. */ }
+    try { localStorage.setItem(DRAFT_REVOCATION, version(random(16))); } catch { /* Still try to opt out. */ }
+    try { localStorage.setItem(DRAFT_PREFERENCE, "off"); } catch { /* Still remove the key. */ }
   }
   await draftTransaction<void>("readwrite", ({ meta, rows, vault }, done) => {
     if (!vault || vault.generation === generation || !configuredGeneration()) {
@@ -66,12 +96,14 @@ export async function disableDraftStorage(generation: string): Promise<void> {
     }
     done();
   });
-  if (generation && configuredGeneration() === generation) throw new Error("Could not clear draft preference");
+  if (localStorage.getItem(DRAFT_PREFERENCE) !== "off") throw new Error("Could not clear draft preference");
 }
 
-export async function saveSealedDraft(address: DraftAddress, text: string, current: () => boolean): Promise<string | null> {
+export async function saveSealedDraft(address: DraftAddress, text: string, current: () => boolean,
+  expected?: string | null): Promise<string | null> {
   if (!current() || !text || fitOperationPrompt(text).truncated) return null;
   const { id, daemonId, generation } = address;
+  const baseline = expected === undefined ? (await findSealedDraft(address))?.version ?? null : expected;
   const key = await unlock(generation);
   if (!current()) return null;
   const iv = random(12);
@@ -80,9 +112,14 @@ export async function saveSealedDraft(address: DraftAddress, text: string, curre
   if (!current()) return null;
   const receipt = await draftTransaction<string | null>("readwrite", ({ rows, vault }, done) => {
     if (!current() || !currentVault(vault, generation)) return done(null);
-    rows.put({ id, daemonId, at, iv, ciphertext } satisfies SealedDraft);
-    pruneDrafts(rows, at);
-    done(version(iv));
+    const read = rows.get(id);
+    read.onsuccess = () => {
+      const row = read.result as SealedDraft | undefined;
+      if (!current() || !currentVault(vault, generation) || (row ? version(row.iv) : null) !== baseline) return done(null);
+      rows.put({ id, daemonId, at, iv, ciphertext } satisfies SealedDraft);
+      pruneDrafts(rows, Math.max(at, Date.now()));
+      done(version(iv));
+    };
   });
   if (receipt) draftRowsChanged();
   return receipt;
@@ -127,14 +164,14 @@ export async function openSealedDraft(address: DraftAddress, receipt: DraftRecei
   return text || null;
 }
 
-export async function eraseSealedDraft(address: DraftAddress, expected?: string): Promise<boolean> {
+export async function eraseSealedDraft(address: DraftAddress, expected: string): Promise<boolean> {
   const { id, generation } = address;
   const erased = await draftTransaction<boolean>("readwrite", ({ rows, vault }, done) => {
     if (!currentVault(vault, generation)) return done(false);
     const read = rows.get(id);
     read.onsuccess = () => {
       const row = read.result as SealedDraft | undefined;
-      if (!row || (expected && version(row.iv) !== expected)) return done(false);
+      if (!row || !expected || version(row.iv) !== expected) return done(false);
       rows.delete(id);
       done(true);
     };

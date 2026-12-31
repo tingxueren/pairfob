@@ -18,7 +18,15 @@ type Lift = { roomHeight: number; visibleHeight: number };
 /** What the last fit measured, for the frames that move the cursor before the next one. */
 const lifts = new WeakMap<HTMLElement, Lift>();
 
-type CursorSource = { buffer: { active: { cursorY: number; viewportY: number; baseY: number } } };
+type CursorSource = {
+  rows?: number;
+  buffer: { active: {
+    cursorY: number;
+    viewportY: number;
+    baseY: number;
+    getLine?: (index: number) => { translateToString(trim: boolean): string } | undefined;
+  } };
+};
 
 /**
  * Keep the canvas as tall as the room when the row shows less of it. How far it
@@ -74,9 +82,23 @@ export function followCursor(canvas: HTMLElement | null, terminal: CursorSource)
   const lift = canvas ? lifts.get(canvas) : undefined;
   if (!canvas || !lift) return;
   const { cursorY, viewportY, baseY } = terminal.buffer.active;
-  if (viewportY < baseY) return;
+  if (viewportY < baseY) {
+    canvas.style.marginTop = "";
+    canvas.style.clipPath = "";
+    return;
+  }
   const cellHeight = cssCellOf(terminal)?.height ?? 0;
-  const slide = cursorLift({ ...lift, cellHeight, cursorRow: cursorY });
+  let anchor = cursorY;
+  const buffer = terminal.buffer.active;
+  if (terminal.rows && cursorY >= terminal.rows / 2 && buffer.getLine) {
+    for (let row = Math.min(cursorY + 3, terminal.rows - 1); row > cursorY; row--) {
+      if (buffer.getLine(baseY + row)?.translateToString(true).trim()) {
+        anchor = row;
+        break;
+      }
+    }
+  }
+  const slide = Math.min(cursorY * cellHeight, cursorLift({ ...lift, cellHeight, cursorRow: anchor }));
   const margin = slide > 0 ? `-${slide}px` : "";
   if (canvas.style.marginTop !== margin) canvas.style.marginTop = margin;
   const cut = liftClip(slide, cellHeight);

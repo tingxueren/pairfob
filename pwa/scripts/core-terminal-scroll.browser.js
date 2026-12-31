@@ -284,6 +284,61 @@ async page => {
       }
       assert(!await target.evaluate(() => window.qa.calls.some(call => ["terminalScroll", "terminalInput"].includes(call.method))), name + ": line/page wheel sent remote input");
 
+      await target.waitForTimeout(200);
+      await target.mouse.move(horizontal, vertical);
+      await target.evaluate(() => {
+        window.scrollRenderer.scrollToBottom();
+        window.scrollRenderer.scrollLines(-2);
+        window.wheelTimes = [];
+        document.addEventListener("wheel", event => {
+          if (event.isTrusted) window.wheelTimes.push(performance.now());
+        }, true);
+      });
+      await target.mouse.wheel(0, 120);
+      await target.waitForFunction(() => window.scrollRenderer.buffer.active.viewportY === window.scrollRenderer.buffer.active.baseY);
+      await target.evaluate(() => {
+        window.qa.terminalFrame("\x1b[?1000h\x1b[?1006h", { full: false });
+      });
+      await target.waitForFunction(() => window.scrollRenderer.modes.mouseTrackingMode === "vt200");
+      await target.mouse.wheel(0, 120);
+      await target.mouse.wheel(0, 120);
+      await target.waitForTimeout(210);
+      const burst = await target.evaluate(() => window.wheelTimes.slice(0, 3));
+      assert(burst.length === 3 && burst[1] - burst[0] < 160 && burst[2] - burst[1] < 160, `${name}: not one wheel burst ${burst}`);
+      assert(!await target.evaluate(() => window.qa.calls.some(call => ["terminalScroll", "terminalInput"].includes(call.method))), `${name}: protocol change leaked wheel`);
+      await target.mouse.wheel(0, 120);
+      await target.waitForFunction(() => window.qa.calls.some(call => call.method === "terminalInput"));
+      await target.waitForTimeout(210);
+      await target.evaluate(() => {
+        window.qa.clearCalls();
+        window.scrollRenderer.scrollLines(-2);
+      });
+      const start = await history();
+      assert(start.baseY - start.viewportY === 2, `${name}: history not held at press`);
+      if (profile.hasTouch) {
+        await touch("touchStart", horizontal, vertical);
+        for (const offset of [60, 95, 130]) await touch("touchMove", horizontal, vertical - offset);
+        assert((await history()).viewportY === start.baseY, `${name}: finger never reached bottom`);
+        await touch("touchMove", horizontal, vertical - 20);
+        assert((await history()).viewportY <= start.baseY - 4, `${name}: reverse pan at bottom swallowed`);
+        await touch("touchMove", horizontal, vertical - 160);
+        await touch("touchEnd");
+        assert((await history()).viewportY === start.baseY, `${name}: reverse drag lost history target`);
+        await target.evaluate(() => window.scrollRenderer.scrollLines(-2));
+      }
+      await target.mouse.move(horizontal, vertical);
+      await target.mouse.wheel(0, 120);
+      await target.waitForFunction(() => window.scrollRenderer.buffer.active.viewportY === window.scrollRenderer.buffer.active.baseY);
+      await target.mouse.wheel(0, 120);
+      await target.mouse.wheel(0, 120);
+      await target.waitForTimeout(230);
+      assert(!await target.evaluate(() => window.qa.calls.some(call => ["terminalScroll", "terminalInput"].includes(call.method))), `${name}: local history pan leaked at bottom`);
+      await gesture();
+      await target.waitForFunction(() => window.qa.calls.some(call => call.method === "terminalInput"));
+      await target.evaluate(() => window.qa.terminalFrame("\x1b[?1000l\x1b[?1006l", { full: false }));
+      await target.waitForFunction(() => window.scrollRenderer.modes.mouseTrackingMode === "none");
+      await target.evaluate(() => window.qa.clearCalls());
+
       if (profile.hasTouch) await touch('touchStart', horizontal, vertical);
       await target.evaluate(() => window.qa.terminalFrame("\x1b[?1049h\x1b[?1000h\x1b[?1006hTUI ready", { full: false }));
       await target.waitForFunction(() => window.scrollController.fullTerminalScreenText("w1:p1").includes("TUI ready"));
@@ -293,6 +348,7 @@ async page => {
         assert(!await target.evaluate(() => window.qa.calls.some(call => call.method === 'terminalInput')), `${name}: gesture crossed into TUI`);
       }
       await target.evaluate(() => window.qa.clearCalls());
+      await target.waitForTimeout(200);
       await gesture();
       await target.waitForFunction(() => window.qa.calls.some(call => call.method === "terminalInput"));
       const reports = await target.evaluate(() => window.qa.calls.filter(call => call.method === "terminalInput").map(call => call.args[2]));
@@ -364,7 +420,8 @@ async page => {
       await target.waitForFunction(() => window.qa.calls.some(call => call.method === "terminalInput" && call.args[2].includes(121)));
       const stage = await target.evaluate(() => window.scrollController.getFullTerminalView().stage);
       assert(stage === "live", `${name}: unsupported scroll stopped control`);
-      results.push({ name, guided, held, tail, before: before.split("\n")[0], after: after.split("\n")[0], mouseReports: reports.length, pageRouting: "passed", alternateSwipe: "no input", stage });
+      results.push({ name, guided, held, tail, before: before.split("\n")[0], after: after.split("\n")[0], mouseReports: reports.length,
+        burstGaps: [burst[1] - burst[0], burst[2] - burst[1]], pageRouting: "passed", alternateSwipe: "no input", stage });
     } finally {
       await context.close();
     }

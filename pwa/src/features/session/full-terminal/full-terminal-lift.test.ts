@@ -27,6 +27,18 @@ function terminalAt(row: number, cellHeight: number | null = CELL) {
 }
 
 describe("how far the canvas slides under the momentary key pad", () => {
+  test("status rows move with the prompt but never push the caret above the visible area", () => {
+    const canvas = document.createElement("div");
+    const terminal = { ...terminalAt(27), rows: 31 };
+    Object.assign(terminal.buffer.active, { getLine: (row: number) => ({ translateToString: () => row === 29 ? "mode" : " " }) });
+    liftPanCanvas(canvas, ROOM, UNDER_PAD);
+    followCursor(canvas, terminal);
+    expect(canvas.style.marginTop).toBe(`-${lift(29)}px`);
+    liftPanCanvas(canvas, ROOM, CELL);
+    followCursor(canvas, terminal);
+    expect(canvas.style.marginTop).toBe(`-${27 * CELL}px`);
+  });
+
   test("a cursor on the first row does not slide it: the prompt stays in view", () => {
     expect(lift(0)).toBe(0);
   });
@@ -68,13 +80,16 @@ describe("the canvas follows the cursor while the pad is open", () => {
     const canvas = document.createElement("div");
     liftPanCanvas(canvas, ROOM, UNDER_PAD);
     followCursor(canvas, terminalAt(30));
-    const terminal = terminalAt(0);
+    const terminal = terminalAt(30);
     terminal.buffer.active.baseY = 1;
     followCursor(canvas, terminal);
-    expect(canvas.style.marginTop).toBe("-178px");
+    expect(canvas.style.marginTop).toBe("");
+    expect(canvas.style.clipPath).toBe("");
+    expect(canvas.style.height).toBe("722px");
     terminal.buffer.active.viewportY = 1;
     followCursor(canvas, terminal);
-    expect(canvas.style.marginTop).toBe("");
+    expect(canvas.style.marginTop).toBe("-178px");
+    expect(canvas.style.clipPath).toContain("184px");
   });
 
   test("the canvas keeps the room's height whatever the cursor does", () => {

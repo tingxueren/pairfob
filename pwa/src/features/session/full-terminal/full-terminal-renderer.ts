@@ -2,9 +2,9 @@ import type { WebglAddon } from "@xterm/addon-webgl";
 import type { ILinkHandler, ITerminalAddon, ITerminalOptions, Terminal } from "@xterm/xterm";
 import { MIN_TEXT_CONTRAST } from "../../../lib/ansi-contrast";
 
-type WebglRendererAddon = ITerminalAddon & Pick<WebglAddon, "onContextLoss">;
+type WebglRendererAddon = ITerminalAddon & Pick<WebglAddon, "onContextLoss"> & Partial<Pick<WebglAddon, "clearTextureAtlas">>;
 type WebglConstructor = new () => WebglRendererAddon;
-export type RendererTerminal = Pick<Terminal, "loadAddon" | "open">;
+export type RendererTerminal = Pick<Terminal, "loadAddon" | "open"> & Partial<Pick<Terminal, "refresh" | "rows">>;
 
 export const WEBGL_UNAVAILABLE = "WebGL2 terminal renderer unavailable";
 export const WEBGL_CONTEXT_LOST = "WebGL terminal renderer lost its graphics context";
@@ -61,7 +61,7 @@ export function openWebglTerminal(
   Webgl: WebglConstructor,
   mount: HTMLElement,
   onContextLoss: () => void,
-): void {
+): () => void {
   const renderer = new Webgl();
   renderer.onContextLoss(onContextLoss);
   terminal.loadAddon(renderer);
@@ -72,6 +72,14 @@ export function openWebglTerminal(
   if (mount.querySelector(".xterm-rows") || !mount.querySelector(".xterm-screen canvas")) {
     throw new Error(WEBGL_UNAVAILABLE);
   }
+  const doc = mount.ownerDocument;
+  const wake = () => {
+    if (doc.visibilityState !== "visible" || !terminal.rows) return;
+    try { renderer.clearTextureAtlas?.(); } catch {}
+    try { terminal.refresh?.(0, terminal.rows - 1); } catch {}
+  };
+  doc.addEventListener("visibilitychange", wake);
+  return () => doc.removeEventListener("visibilitychange", wake);
 }
 
 /** Plain text of the visible viewport, including the alternate screen used by TUIs. */

@@ -193,6 +193,7 @@ export function fitFullTerminal(args: {
   if (terminal.cols !== display.cols || terminal.rows !== display.rows) terminal.resize(display.cols, display.rows);
   clearScreenScale(host);
   const measured = cssCellOf(terminal) || cell;
+  if (measured) host.querySelector<HTMLElement>(".full-terminal-pan")?.style.setProperty("--cell-height", `${measured.height}px`);
   const minimumHeight = minimumHostHeight(measured?.height || 0, TERMINAL_MIN_ROWS, host.clientHeight - hostBox.height);
   deferHostMinimumHeight(host.parentElement, minimumHeight);
   const visual = terminalGridSize(root, terminal, display.cols, display.rows);

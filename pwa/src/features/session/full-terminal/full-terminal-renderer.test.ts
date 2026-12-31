@@ -36,6 +36,25 @@ afterEach(() => {
 });
 
 describe("complete-terminal renderer", () => {
+  test("a visible renderer refreshes every row after atlas loss and unbinds on teardown", () => {
+    const mount = document.createElement("div");
+    const calls: string[] = [];
+    class Atlas extends FakeWebgl {
+      clearTextureAtlas() { calls.push("clear"); throw new Error("lost"); }
+    }
+    const release = openWebglTerminal({
+      rows: 15,
+      open(parent) { parent.innerHTML = '<div class="xterm-screen"><canvas></canvas></div>'; },
+      loadAddon() {},
+      refresh(start, end) { calls.push(`${start}-${end}`); },
+    }, Atlas, mount, () => undefined);
+    const wake = () => document.dispatchEvent(new window.Event("visibilitychange"));
+    wake();
+    release();
+    wake();
+    expect(calls).toEqual(["clear", "0-14"]);
+  });
+
   test("releases the temporary WebGL2 capability context", () => {
     let lost = 0;
     happy.HTMLCanvasElement.prototype.getContext = ((kind: string) => {

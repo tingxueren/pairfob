@@ -10,7 +10,7 @@ import { KeyLabel, keyAria } from "./key-label";
  * the same caps. Modifiers latch here; every other key calls `onPress`, which
  * owns the transport. Callers repaint through `subscribeModifiers`.
  */
-export function PadKey({ spec, onPress }: { spec: KeySpec; onPress: (el: HTMLElement) => void }) {
+export function PadKey({ spec, onPress, compact }: { spec: KeySpec; onPress: (el: HTMLElement) => void; compact?: string }) {
   const ref = useRef<HTMLButtonElement>(null);
   const onPressRef = useRef(onPress);
   onPressRef.current = onPress;
@@ -32,5 +32,5 @@ export function PadKey({ spec, onPress }: { spec: KeySpec; onPress: (el: HTMLEle
     title={hint}
     aria-description={hint}
     aria-pressed={spec.modifier ? (latched ? "true" : "false") : undefined}
-  ><KeyLabel spec={spec} />{locked && <LockKeyhole className="key-lock" size={12} aria-hidden="true" />}</button>;
+  >{compact ?? <KeyLabel spec={spec} />}{locked && <LockKeyhole className="key-lock" size={12} aria-hidden="true" />}</button>;
 }

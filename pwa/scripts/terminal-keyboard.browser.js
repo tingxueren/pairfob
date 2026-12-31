@@ -31,7 +31,7 @@
       const rect = sel => root.querySelector(sel)?.getBoundingClientRect();
       const pan = rect(".full-terminal-pan");
       const screen = rect(".xterm-screen");
-      const keys = rect(".pad-panel");
+      const keys = rect(".pad-panel, .keyboard-strip.is-shown");
       const tray = rect(".attach-tray");
       const rail = rect(".full-terminal-scroll");
       const hit = el => {

@@ -1,4 +1,5 @@
 @use "../guided/dock-switch";
+@use "./keyboard-strip";
 
 /* --- Floating key panel ----------------------------------------------------------------
    Shared by the guided dock and the complete terminal. It hangs above the one

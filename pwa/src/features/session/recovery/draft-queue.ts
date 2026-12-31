@@ -1,4 +1,4 @@
-import { configuredGeneration, draftEpoch } from "../../../lib/draft-storage";
+import { configuredGeneration, DRAFT_LIMIT, draftEpoch } from "../../../lib/draft-storage";
 import { draftAddress, eraseSealedDraft, saveSealedDraft, type DraftAddress } from "../../../lib/draft-vault";
 import { activeDraftGeneration, draftFailure } from "./draft-settings";
 import type { RecoveryOwner } from "./owner";
@@ -11,17 +11,46 @@ export type DraftTarget = {
   epoch: number;
   address: Promise<DraftAddress>;
   saveBy: number;
+  version?: string;
+  writing?: Promise<void>;
 };
 
 export function sealedScope(owner: RecoveryOwner, mode: ComposeInputMode, generation: string): string {
   return JSON.stringify([generation, owner.identity, mode]);
 }
 
+const pageTargets = new Map<string, DraftTarget>();
+
+export function rememberDraftVersion(target: DraftTarget, version?: string): void {
+  target.version = version;
+  pageTargets.delete(target.scope);
+  if (version || target.writing) pageTargets.set(target.scope, target);
+  if (pageTargets.size <= DRAFT_LIMIT) return;
+  for (const [scope, saved] of pageTargets) {
+    if (!saved.writing && saved !== target) {
+      pageTargets.delete(scope);
+      break;
+    }
+  }
+}
+
 export function targetFor(owner: RecoveryOwner, mode: ComposeInputMode, generation: string): DraftTarget {
   const scope = sealedScope(owner, mode, generation);
+  const epoch = draftEpoch(owner.daemonId);
+  const prior = pageTargets.get(scope);
+  pageTargets.delete(scope);
+  if (prior && prior.daemonId === owner.daemonId && prior.epoch === epoch) {
+    prior.saveBy = 0;
+    pageTargets.set(scope, prior);
+    return prior;
+  }
   const address = draftAddress(scope, owner.daemonId, generation);
-  void address.catch(() => draftFailure(generation));
-  return { scope, generation, address, daemonId: owner.daemonId, epoch: draftEpoch(owner.daemonId), saveBy: 0 };
+  const target = { scope, generation, address, daemonId: owner.daemonId, epoch, saveBy: 0 };
+  void address.catch(() => {
+    if (pageTargets.get(scope) === target) pageTargets.delete(scope);
+    draftFailure(generation);
+  });
+  return target;
 }
 
 type Job = { target: DraftTarget; text: string; flush(): void; cancel(): void };
@@ -50,8 +79,13 @@ export function queueDraft(target: DraftTarget, text: string): void {
     try {
       const address = await target.address;
       if (!current()) return;
-      if (text) await saveSealedDraft(address, text, current);
-      else await eraseSealedDraft(address);
+      if (text) {
+        const version = await saveSealedDraft(address, text, current, target.version);
+        if (version) target.version = version;
+      } else if (target.version) {
+        await eraseSealedDraft(address, target.version);
+        target.version = undefined;
+      }
     } catch {
       if (current()) draftFailure(target.generation);
     } finally {
@@ -65,7 +99,14 @@ export function queueDraft(target: DraftTarget, text: string): void {
       started = true;
       clearTimeout(timer);
       target.saveBy = text ? performance.now() + MAX_INTERVAL_MS : 0;
-      void write();
+      const writing = target.writing ? target.writing.then(write) : write();
+      target.writing = writing;
+      pageTargets.set(scope, target);
+      void writing.finally(() => {
+        if (target.writing !== writing) return;
+        target.writing = undefined;
+        if (pageTargets.get(scope) === target) rememberDraftVersion(target, target.version);
+      });
     },
     cancel() {
       clearTimeout(timer);

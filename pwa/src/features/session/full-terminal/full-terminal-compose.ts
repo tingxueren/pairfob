@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { t } from "../../../lib/i18n";
 import { fitOperationPrompt } from "../../../lib/operations";
 import {
@@ -16,7 +17,7 @@ import { setPaneComposeLive } from "../../settings/preferences-store";
 import { haptic } from "../../../lib/dom";
 import { showError } from "../../../app/notices-store";
 import { fitComposeHeight } from "../compose-size";
-import { preventComposeBlurUnlessIME } from "../compose-focus";
+import { paneComposing, preventComposeBlurUnlessIME } from "../compose-focus";
 import { composeBlock, subscribeComposeConnection } from "../compose-connection";
 import { subscribeFullTerminalView, terminalInputBlock } from "./full-terminal-view";
 import { returnAddsNewline, withQuickCommand, withSlashCommand } from "../compose-keys";
@@ -32,7 +33,7 @@ export type TerminalKeyboardControl = {
 };
 
 export type FullTerminalControlsOptions = {
-  sendKey: (key: string) => void;
+  sendKey: (key: string, source?: HTMLElement) => void;
   sendCompose: (text: string, enter: boolean) => boolean;
   keyboard: TerminalKeyboardControl;
   /** Keys reach the page without an on-screen keyboard, so live input goes straight to xterm. */
@@ -238,6 +239,26 @@ export function insertFullTerminalQuickCommand(root: ParentNode, text: string): 
   input?.setSelectionRange(Math.min(caret, fitted), Math.min(caret, fitted));
 }
 
+export function appendTerminalSelection(root: ParentNode, text: string): boolean {
+  if (!root.isConnected || paneComposing(root) || !text) return false;
+  const draft = composeDraft();
+  const next = draft + (draft && !draft.endsWith("\n") ? "\n" : "") + text;
+  if (fitOperationPrompt(next).truncated) {
+    showError(t("compose2.tooLong"));
+    return false;
+  }
+  if (composeLive()) flushSync(() => setFullTerminalInputMode(false, () => false, () => undefined));
+  if (!root.isConnected || composeLive() || paneComposing(root) || composeDraft() !== draft) return false;
+  resetSendGate();
+  setComposeDraft(next);
+  const field = root.querySelector<HTMLTextAreaElement>(".full-terminal-compose-input");
+  if (field) {
+    field.value = next;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  return true;
+}
+
 /**
  * Controller-owned field/form: value, height, IME reducer, pad Enter, microtask
  * submit. Idempotent: a second bind on the same form disposes the first.
@@ -434,6 +455,10 @@ export function setFullTerminalInputMode(
   if (composeIME() || (live && composeBlock())) return;
   if (composeLive() === live) {
     repaint();
+    return;
+  }
+  if (live && /[\r\n]/.test(composeDraft())) {
+    showError(t("ft.multilineDraft"));
     return;
   }
   const paneId = openPaneId();

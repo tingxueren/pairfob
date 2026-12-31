@@ -1,5 +1,6 @@
 /** An origin-local database independent of the paired-computer key store. */
 export const DRAFT_PREFERENCE = "pairfob:draft-recovery:v1";
+export const DRAFT_REVOCATION = "pairfob:draft-revocation:v1";
 export const DRAFT_DB = "pairfob-local-drafts-v1";
 export const DRAFT_TTL = 24 * 60 * 60 * 1000;
 export const DRAFT_LIMIT = 32;
@@ -42,10 +43,11 @@ export function draftTransaction<T>(
     };
     const timeout = setTimeout(fail, 4000);
     request.onblocked = request.onerror = fail;
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = event => {
       if (finished) { request.transaction?.abort(); return; }
       const opened = request.result;
-      opened.createObjectStore("meta");
+      const meta = opened.createObjectStore("meta");
+      if (event.oldVersion === 0) meta.put(true, "fresh");
       const rows = opened.createObjectStore("drafts", { keyPath: "id" });
       rows.createIndex("age", "at");
       rows.createIndex("computer", "daemonId");
@@ -76,11 +78,16 @@ export function draftTransaction<T>(
   });
 }
 
-export function configuredGeneration(): string {
+export function draftPreference(): string | null {
   try {
     const token = localStorage.getItem(DRAFT_PREFERENCE);
-    return token && /^[a-f0-9]{32}$/.test(token) ? token : "";
-  } catch { return ""; }
+    return token === null || /^[a-f0-9]{32}$/.test(token) ? token : "off";
+  } catch { return "off"; }
+}
+
+export function configuredGeneration(): string {
+  const token = draftPreference();
+  return token && token !== "off" ? token : "";
 }
 
 export function currentVault(vault: Vault | undefined, generation: string): vault is Vault {

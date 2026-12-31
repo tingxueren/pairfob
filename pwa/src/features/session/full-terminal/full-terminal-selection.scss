@@ -1,0 +1,57 @@
+.terminal-selection {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.selection-handle {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  color: #90baff;
+
+  &::before {
+    content: "";
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 1px 4px #0009;
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    width: 2px;
+    height: 14px;
+    background: currentColor;
+    top: 6px;
+  }
+  &.is-start::after { top: 24px; }
+}
+
+.selection-menu {
+  position: absolute;
+  display: flex;
+  max-width: calc(100% - 12px);
+  border-radius: 12px;
+  background: #253144;
+  border: 1px solid #52637b;
+  box-shadow: 0 4px 14px #0008;
+  button {
+    min-width: 44px;
+    min-height: 44px;
+    color: white;
+    font-size: 14px;
+    padding: 0 12px;
+    background: transparent;
+    border: none;
+  }
+  button + button { border-left: 1px solid #52637b; }
+}

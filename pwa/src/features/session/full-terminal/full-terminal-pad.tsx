@@ -34,6 +34,7 @@ import {
   type KeySpec,
 } from "../keypad/keypad";
 import { PadKey } from "../keypad/pad-key";
+import { KeyboardStrip } from "../keypad/keyboard-strip";
 import { PadPanel, type PadPanelState } from "../keypad/pad-panel";
 import { useShortLandscape } from "../keypad/short-landscape";
 import { useSoftKeyboardOpen } from "../keypad/soft-keyboard";
@@ -222,6 +223,9 @@ function FullTerminalPadControls({
 
   // Same exclusivity as the guided pad: the soft keyboard (or the live
   // terminal's own keyboard) and the floating panel are never on screen together.
+  if (keyboard) return <KeyboardStrip refit={() => optionsRef.current.refit?.()}
+    close={() => { if (composeLive()) optionsRef.current.keyboard.close(); }}
+    send={(key, target) => { for (const mapped of withModifiers(key)) optionsRef.current.sendKey(mapped, target); }} />;
   if (!shown) return null;
   const close = (): void => {
     clearModifiers();

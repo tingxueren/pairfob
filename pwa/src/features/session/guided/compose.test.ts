@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 const composeSource = await Bun.file(new URL("./compose.ts", import.meta.url)).text();
+const fieldSource = await Bun.file(new URL("./compose-field.ts", import.meta.url)).text();
 const guardedSource = await Bun.file(new URL("./guarded-submit.ts", import.meta.url)).text();
 const composeViewSource = await Bun.file(new URL("./session-compose.tsx", import.meta.url)).text();
 const controlsSource = await Bun.file(new URL("./compose-controls.tsx", import.meta.url)).text();
@@ -32,11 +33,11 @@ describe("compose send button", () => {
 
   test("focusing compose reaches the same field the keyboard types into", async () => {
     const composeView = await Bun.file(new URL("./session-compose.tsx", import.meta.url)).text();
-    expect(composeSource).toContain("export function focusCompose");
-    expect(composeSource).toContain(".full-terminal-compose-input");
+    expect(fieldSource).toContain("export function focusCompose");
+    expect(fieldSource).toContain(".full-terminal-compose-input");
     expect(composeViewSource).toContain('t("compose.batchPh")');
     expect(composeView).toContain('phoneEnterKeyHint() : "enter"');
-    expect(composeSource).toContain("field.focus({ preventScroll: true })");
+    expect(fieldSource).toContain("field.focus({ preventScroll: true })");
   });
 
   test("a deliberate Enter key press can still send a bare Enter", () => {

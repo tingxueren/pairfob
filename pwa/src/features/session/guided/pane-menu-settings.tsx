@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { commitView } from "../../../app/host";
 import { t } from "../../../lib/i18n";
 import { TERM_MODE_OPTIONS, type TermMode } from "../../../lib/terminal-mode";
@@ -6,12 +7,13 @@ import { usePreferenceField } from "../../settings/hooks";
 import { TERM_COL_PRESETS, TERM_FONT_MAX, TERM_FONT_MIN, setTermFont, termFontPx } from "../../settings/preferences-store";
 import { useComposeLive } from "../hooks";
 import { canEnterAgentChat } from "../chat/agent-chat-controller";
-import { setFullTerminalComposeLive, setTermFit } from "../full-terminal/full-terminal";
+import { setTerminalFontLock, setFullTerminalComposeLive, setTermFit, terminalFontLock } from "../full-terminal/full-terminal";
+import { clamp, FULL_TERM_FONT_MIN, FULL_TERM_FONT_MAX } from "../full-terminal/full-terminal-fit";
 import { resolvedPaneTermMode, selectPaneTermMode } from "../term-mode";
 import { setComposeLive } from "./compose";
 import { toggleTermWrap } from "./term";
 import { SegmentedControl } from "../../../shared/ui/primitives";
-import { MenuRadio, type ActionSheetController } from "../../../shared/ui/overlay/action-sheet";
+import { MenuItem, MenuRadio, type ActionSheetController } from "../../../shared/ui/overlay/action-sheet";
 import { MenuGroup, MenuSetting, MenuStepper, MenuSwitch } from "../../../shared/ui/overlay/menu-controls";
 
 /**
@@ -42,12 +44,22 @@ export function PaneModeSetting({ modal, mode }: { modal: ActionSheetController;
  * take effect in the pane behind the sheet.
  */
 export function PaneDisplaySettings({ modal, full, chat }: { modal: ActionSheetController; full: boolean; chat: boolean }) {
-  const fontPx = usePreferenceField((prefs) => prefs.termFontPx);
+  const preferred = usePreferenceField((prefs) => prefs.termFontPx);
+  const [lock, setLock] = useState(() => full ? terminalFontLock() : null);
+  const fontPx = lock ?? preferred;
   const wrap = usePreferenceField((prefs) => prefs.termWrap);
   const fit = usePreferenceField((prefs) => prefs.termFit);
   const panCols = usePreferenceField((prefs) => prefs.termCols);
   const composeLive = useComposeLive();
-  const font = (delta: number) => { setTermFont(termFontPx() + delta); commitView(); };
+  const font = (delta: number) => {
+    if (lock === null) setTermFont(termFontPx() + delta);
+    else {
+      const next = clamp(lock + delta, FULL_TERM_FONT_MIN, FULL_TERM_FONT_MAX);
+      setTerminalFontLock(next);
+      setLock(next);
+    }
+    commitView();
+  };
   if (chat) return null;
   return <MenuGroup className="pane-quick" label={t("pm.groupDisplay")}>
     <MenuSetting label={t("menu.input")} hint={t(composeLive ? "pane.liveAria" : "pane.composeAria")}>
@@ -63,7 +75,9 @@ export function PaneDisplaySettings({ modal, full, chat }: { modal: ActionSheetC
     </MenuSetting>
     <MenuStepper label={t("pane.fontSize")} value={t("pane.fontPx", { n: fontPx })}
       decrease={t("menu.fontDown")} increase={t("menu.fontUp")} onDecrease={() => font(-1)} onIncrease={() => font(1)}
-      canDecrease={fontPx > TERM_FONT_MIN} canIncrease={fontPx < TERM_FONT_MAX} />
+      canDecrease={fontPx > (lock === null ? TERM_FONT_MIN : FULL_TERM_FONT_MIN)}
+      canIncrease={fontPx < (lock === null ? TERM_FONT_MAX : FULL_TERM_FONT_MAX)} />
+    {lock !== null && <MenuItem modal={modal} action={() => setTerminalFontLock(null)}>{t("pane.resetFont")}</MenuItem>}
     {!full && <MenuSwitch label={t("menu.wrap")} checked={wrap} onChange={toggleTermWrap} />}
     {full && <MenuSetting label={t("pane.width")} stacked>
       <SegmentedControl className="menu-mode pane-width-options" activation="manual" aria-label={t("pane.width")}>

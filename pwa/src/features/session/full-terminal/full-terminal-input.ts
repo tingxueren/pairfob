@@ -87,6 +87,11 @@ export function bindXtermKeyboard(
   let wanted = startOpen;
   let attached: HTMLTextAreaElement | null = null;
   let alive = true;
+  const composing = () => host.classList.add("is-composing");
+  const composed = () => host.classList.remove("is-composing");
+  host.addEventListener("compositionstart", composing, true);
+  host.addEventListener("compositionend", composed, true);
+  host.addEventListener("focusout", composed, true);
 
   const textarea = (): HTMLTextAreaElement | null =>
     host.querySelector("textarea.xterm-helper-textarea");
@@ -146,6 +151,10 @@ export function bindXtermKeyboard(
     destroy() {
       if (!alive) return;
       alive = false;
+      host.removeEventListener("compositionstart", composing, true);
+      host.removeEventListener("compositionend", composed, true);
+      host.removeEventListener("focusout", composed, true);
+      composed();
       attached?.removeEventListener("focus", onFocus);
       attached = null;
     },

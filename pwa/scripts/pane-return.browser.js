@@ -15,7 +15,7 @@
     document.addEventListener("DOMContentLoaded", () => {
       const memory = window.localStorage;
       if (memory === disk || db === window.indexedDB) return;
-      const allowed = ["pairfob:last-pane:v1", "pairfob:draft-recovery:v1"];
+      const allowed = ["pairfob:last-pane:v1", "pairfob:draft-recovery:v1", "pairfob:draft-revocation:v1"];
       for (const method of ["getItem", "setItem", "removeItem"]) {
         const isolated = memory[method];
         memory[method] = (key, ...args) => allowed.includes(key)
@@ -135,14 +135,12 @@
       await settings.waitFor();
     };
     await openSettings();
-    assert(await settings.getAttribute("aria-checked") === "false", "recovery defaulted to on");
-    await press(settings);
     await page.waitForFunction(() => {
       const toggle = document.querySelector(".draft-preference [role=switch]");
       return !toggle.disabled;
     });
     assert(await settings.getAttribute("aria-checked") === "true",
-      "could not enable draft recovery " + await page.locator(".draft-preference").innerText());
+      "recovery not enabled by default " + await page.locator(".draft-preference").innerText());
 
     const activate = async (mode, live = false) => {
       await fresh();
@@ -216,6 +214,62 @@
     };
     const field = page.locator(".agent-dock textarea:visible,.dock-form textarea:visible,.full-terminal-compose-input:visible").first();
     const body = page.locator(".draft-return pre");
+    const checkKeyboardLayers = async mode => {
+      await press(field);
+      await page.evaluate(() => {
+        Object.defineProperty(visualViewport, "height", { configurable: true, value: Math.round(innerHeight * 0.55) });
+        visualViewport.dispatchEvent(new Event("resize"));
+      });
+      await page.waitForTimeout(400);
+      await page.evaluate(async mode => {
+        if (mode === "guided") {
+          const { get, session } = window.rec;
+          const view = await get("/src/features/session/guided/view.ts");
+          const term = await get("/src/features/session/guided/term.ts");
+          const rows = Array.from({ length: 100 }, (_, index) => `history ${index}`).join("\n");
+          session.applyPaneRead(rows, "overlay-test");
+          view.patchSessionScreen();
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const host = term.termElement();
+          term.restoreTermScroll(host, { top: 0, left: 0, bottom: true });
+          host.scrollTop -= 100;
+          await new Promise(requestAnimationFrame);
+          session.applyPaneRead(rows + "\nnew output", "overlay-next");
+          view.patchSessionScreen();
+        }
+      }, mode);
+      await page.waitForTimeout(450);
+      if (mode === "guided") await page.locator(".term-jump").waitFor({ timeout: 2000 });
+      const result = await page.evaluate(() => {
+        const strip = document.querySelector(".keyboard-strip.is-shown");
+        const rail = [...document.querySelectorAll(".full-terminal-scroll button")].filter(el => el.offsetWidth);
+        const targets = [...rail, ...document.querySelectorAll(".draft-return button, .keyboard-strip.is-shown button, .term-jump:not([hidden]), .dock-form textarea, .send-btn, .full-terminal-compose-input, .full-terminal-compose-send")];
+        const blocked = targets.filter(el => {
+          const box = el.getBoundingClientRect();
+          return box.width && [0.2, 0.5, 0.8].some(fraction => !el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height * fraction)));
+        }).map(el => el.className);
+        return { blocked, strip: !!strip, rail: rail.length, draft: !!document.querySelector(".draft-return-review") };
+      });
+      assert(result.draft && !result.blocked.length && result.strip === touch && (!touch || result.rail === 4), `${mode} keyboard layers ${JSON.stringify(result)}`);
+      if (touch && mode === "guided") {
+        const term = page.locator(".term");
+        await term.evaluate(host => { host.scrollTop = host.scrollHeight; });
+        await page.waitForFunction(() => document.querySelector(".term.is-pad-lifted"), null, { timeout: 2000 });
+        await term.evaluate(host => { host.scrollTop = 0; });
+        await page.waitForTimeout(220);
+        assert(await term.evaluate(host => {
+          const first = host.querySelector(".term-line");
+          return !host.classList.contains("is-pad-lifted") && !!document.querySelector(".keyboard-strip.is-shown")
+            && first.textContent === "history 0" && first.getBoundingClientRect().top >= host.getBoundingClientRect().top - 1;
+        }), "keyboard clipped first history line");
+      }
+      await field.blur();
+      await page.evaluate(() => {
+        delete visualViewport.height;
+        visualViewport.dispatchEvent(new Event("resize"));
+      });
+      await page.waitForTimeout(400);
+    };
     const tested = [];
     for (const mode of ["agent", "guided", "full"]) {
       await reload();
@@ -267,6 +321,7 @@
       await activate(mode);
       await review.waitFor();
       await clearOfControls();
+      if (mode !== "agent") await checkKeyboardLayers(mode);
       assert(await field.inputValue() === "" && !await body.count(), "automatic draft disclosure");
       const height = () => page.locator(".full-terminal-host").first().evaluate(el => el.getBoundingClientRect().height);
       const before = mode === "full" ? await height() : 0;
@@ -277,8 +332,21 @@
       assert(await field.inputValue() === "", "review wrote into the field");
       if (mode === "full") assert(before === await height(), "preview resized terminal");
       if (touch) assert(!await field.evaluate(el => el === document.activeElement), "review raised the keyboard");
+      if (mode !== "agent") {
+        await page.evaluate(async () => { window.gate = await window.rec.get("/src/features/session/guided/send-gate.ts"); });
+        const [picker] = await Promise.all([page.waitForEvent("filechooser"), press(page.locator(".attach-btn:visible").first())]);
+        await picker.setFiles({ name: "upload.txt", mimeType: "text/plain", buffer: Buffer.from("test") });
+        await page.locator(".attach-chip").waitFor();
+        await press(page.locator(mode === "guided" ? ".dock-form .send-btn" : ".full-terminal-compose-send"));
+        await page.waitForFunction(() => window.gate.sendGateSnapshot().waiting, null, { timeout: 1200 });
+      }
       await press(insert);
       await page.waitForFunction(value => window.rec.compose.composeDraft() === value, edited);
+      if (mode !== "agent") {
+        assert(await page.evaluate(() => !window.gate.sendGateSnapshot().waiting && !document.querySelector(".attach-chip-badge.is-ok")), "restored while still armed");
+        await page.locator(".attach-chip-badge.is-ok").waitFor();
+        await page.waitForTimeout(220);
+      }
       assert(await field.inputValue() === edited, "insertion missed field");
       if (touch) assert(!await field.evaluate(el => el === document.activeElement), "restore raised the keyboard");
       await noWrites();
@@ -346,6 +414,7 @@
     await count(0, "switch left drafts");
     assert(!(await storage()).vault, "switch left the encryption key");
     await reload();
+    assert(await page.evaluate(() => localStorage.getItem("pairfob:draft-recovery:v1") === "off"), "opt-out lost on reload");
     await activate("guided");
     await field.fill("disabled");
     await page.waitForTimeout(350);

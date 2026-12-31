@@ -46,6 +46,7 @@ async (page, profile) => {
     if (mode === 'tui') {
       await page.evaluate(() => window.qa.terminalFrame('\x1b[?1049h\x1b[?1000h\x1b[?1006h', {full:false}));
       await page.waitForFunction(() => window.motionTerm.modes.mouseTrackingMode !== 'none');
+      if (!profile.touch) await page.waitForTimeout(200);
     }
     await page.evaluate(mode => {
       window.qa.clearCalls();

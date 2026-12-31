@@ -14,6 +14,7 @@ import { selectPane, setAgentChat, setFullTerminal } from "../session-store";
 import { noteFreshCatalog, retireCatalogProof } from "./owner";
 import type { DraftInvitation } from "./draft-field";
 import type { DraftTarget } from "./draft-queue";
+import { connectSendAttachments, requestSend, resetSendGate, sendGateSnapshot, sendWithoutBlocked } from "../guided/send-gate";
 
 // Keep the real field, connection, ownership and IME lifetimes. Browser tests
 // separately exercise the encrypted IDB transactions with real cloned keys.
@@ -27,6 +28,7 @@ mock.module("./draft-settings", () => ({
   subscribeDraftSettings: () => () => {},
 }));
 mock.module("./draft-queue", () => ({
+  rememberDraftVersion: (target: DraftTarget, version: string) => { target.version = version; },
   targetFor: () => ({ generation, address: Promise.resolve({}) }),
   targetEnabled: (target: DraftTarget) => !!generation && target.generation === generation,
   queueDraft: (_: unknown, value: string) => { edits.push(value); },
@@ -84,6 +86,7 @@ beforeEach(async () => {
   noteFreshCatalog(session);
 });
 afterEach(() => {
+  resetSendGate();
   stop?.();
   resetComposeDrafts();
   stop = undefined;
@@ -94,6 +97,31 @@ afterEach(() => {
   setCredential(null);
   attachLiveSession(null);
 });
+
+for (const mode of ["guided", "full"] as const) {
+  for (const waiting of [true, false]) {
+    test(`${mode} restore cancels ${waiting ? "an upload wait" : "blocked-file confirmation"}`, async () => {
+      let ready = () => {};
+      let submitted = 0;
+      connectSendAttachments({
+        state: () => ({ readyPaths: ["upload.txt"], pending: 0, blocked: 0 }),
+        subscribe: listener => { ready = listener; return () => {}; },
+        markSent() {}, retryBlocked() {}, dropBlocked() {}, acceptPaste: () => false,
+      });
+      start(mode);
+      await tick();
+      requestSend(() => { submitted++; }, { readyPaths: [], pending: Number(waiting), blocked: Number(!waiting) });
+      expect(sendGateSnapshot()).toEqual({ waiting, issue: !waiting });
+      current()!.insert();
+      await tick();
+      expect(sendGateSnapshot()).toEqual({ waiting: false, issue: false });
+      ready();
+      await sendWithoutBlocked();
+      expect(submitted).toBe(0);
+      expect(composeDraft()).toBe("saved words");
+    });
+  }
+}
 
 test("switching views during IME keeps committed text with its new editor", () => {
   start("agent");

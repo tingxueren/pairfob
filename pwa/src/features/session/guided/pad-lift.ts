@@ -28,7 +28,10 @@ export function guidedLiftAmount(args: {
 }
 
 export function liftGuidedPane(term: HTMLElement, panel: HTMLElement | null): void {
-  if (!panel) { resetGuidedLift(term); return; }
+  if (!panel || term.scrollHeight - term.scrollTop - term.clientHeight > 1) {
+    resetGuidedLift(term);
+    return;
+  }
   const termRect = term.getBoundingClientRect();
   const panelRect = panel.getBoundingClientRect();
   const lines = term.querySelectorAll<HTMLElement>(".term-line");

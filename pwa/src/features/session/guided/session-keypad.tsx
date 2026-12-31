@@ -15,6 +15,7 @@ import {
 } from "../keypad/keypad";
 import { useModifierScope } from "../keypad/modifier-scope";
 import { PadKey } from "../keypad/pad-key";
+import { KeyboardStrip } from "../keypad/keyboard-strip";
 import { PadPanel, type PadPanelState } from "../keypad/pad-panel";
 import { useSoftKeyboardOpen } from "../keypad/soft-keyboard";
 import { queueKey, sendPage } from "./keys";
@@ -63,20 +64,22 @@ export function SessionKeyPad({ paging = false, dense = false }: { paging?: bool
     const update = (): void => liftGuidedPane(term, panelRef.current);
     update();
     const Observer = term.ownerDocument.defaultView?.ResizeObserver;
-    if (!Observer) return () => resetGuidedLift(term);
-    const observer = new Observer(update);
-    observer.observe(term);
-    observer.observe(node);
+    term.addEventListener("scroll", update, { passive: true });
+    const observer = Observer && new Observer(update);
+    observer?.observe(term);
+    observer?.observe(node);
     const inner = term.querySelector<HTMLElement>(".term-inner");
-    if (inner) observer.observe(inner);
+    if (inner) observer?.observe(inner);
     return () => {
-      observer.disconnect();
+      term.removeEventListener("scroll", update);
+      observer?.disconnect();
       resetGuidedLift(term);
     };
     // Folding to the rail and back is the pad changing what it covers now; a
     // resize report for that grow may arrive late, so the state itself refits.
   }, [expanded, panel]);
 
+  if (keyboard) return <KeyboardStrip send={queueKey} />;
   if (!expanded) return null;
   const close = (): void => {
     clearModifiers();

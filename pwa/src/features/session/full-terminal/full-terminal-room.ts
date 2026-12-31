@@ -68,7 +68,7 @@ function coveredHeight(host: HTMLElement): number {
  * longer visible; the fit controller lifts the cursor's row clear of it.
  */
 export function floatingPadCover(host: HTMLElement): number {
-  const panel = host.parentElement?.querySelector<HTMLElement>(".pad-panel");
+  const panel = host.parentElement?.querySelector<HTMLElement>(".pad-panel, .keyboard-strip.is-shown");
   if (!panel) return 0;
   // The landscape rail occupies the space below the pan row. A panel
   // covering only those controls does not cover a row of the grid.

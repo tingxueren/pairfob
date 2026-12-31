@@ -9,8 +9,9 @@ import { composeBlock } from "../compose-connection";
 import { composeDraft, composeIME, composeLive, composeStore, setComposeDraft } from "../compose-store";
 import { currentComposeDraftScope, currentComposeInputMode, currentViewIncarnation } from "../drafts/compose-drafts";
 import { nextDraftRevision, writeStoredDraft } from "../drafts/state-drafts";
+import { resetSendGate } from "../guided/send-gate";
 import { openPaneId, sessionStore } from "../session-store";
-import { flushDraft, queueDraft, targetEnabled, targetFor, type DraftTarget } from "./draft-queue";
+import { flushDraft, queueDraft, rememberDraftVersion, targetEnabled, targetFor, type DraftTarget } from "./draft-queue";
 import { activeDraftGeneration, draftFailure, subscribeDraftSettings } from "./draft-settings";
 import { displayedOwner, recoveryOwner, stillDisplays, subscribeCatalogProof, type RecoveryOwner } from "./owner";
 
@@ -72,6 +73,7 @@ export function watchDraftField(
         if (!valid()) return;
         if (kind === "discard") {
           const erased = await eraseSealedDraft(address, receipt.version);
+          if (erased && item.target.version === receipt.version) rememberDraftVersion(item.target);
           if (valid()) erased ? hide() : paint({ ...controls, error: "changed" });
           return;
         }
@@ -84,6 +86,9 @@ export function watchDraftField(
         }
         // Check the same receipt again after review. A replacement never
         // overwrites typed text, raises the keyboard, sends or pastes live.
+        resetSendGate();
+        if (!valid()) return;
+        rememberDraftVersion(item.target, receipt.version);
         hide();
         setComposeDraft(text);
         if (!current(item) || composeDraft() !== text || composeIME()) return;

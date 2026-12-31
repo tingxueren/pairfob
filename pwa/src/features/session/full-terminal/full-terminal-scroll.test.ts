@@ -1,11 +1,10 @@
 import { happy, resetBoardTestDOM } from "../../../../test-support/dom";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { act, createElement } from "react";
+import { pointer, touchEvent, touchPoint } from "./full-terminal-scroll-test-events";
 import { setLang } from "../../../lib/i18n";
 import { appRoot } from "../../../app/dom-root";
-import { SCROLL_LINE_PX, bindHostScroll, bindScrollHold, pageLineCount, reportsWheel, type RemoteScroll } from "./full-terminal-scroll";
-import { renderReact, unmountReact } from "../../../../test-support/react-harness";
-import { SessionScrollRail } from "../guided/session-scroll";
+import { SCROLL_LINE_PX, bindHostScroll, pageLineCount, reportsWheel } from "./full-terminal-scroll";
+import { unmountReact } from "../../../../test-support/react-harness";
 
 beforeEach(async () => {
   await resetBoardTestDOM();
@@ -18,56 +17,63 @@ afterEach(() => {
   appRoot().replaceChildren();
 });
 
-function paintRail(scroll: RemoteScroll, pageLines: () => number): HTMLElement {
-  renderReact(createElement(SessionScrollRail, { scroll, pageLines }));
-  return appRoot().querySelector<HTMLElement>(".full-terminal-scroll")!;
-}
-
 type Call = { direction: "up" | "down"; lines: number; source: "wheel" | "page_key"; at?: { column: number; row: number } };
-
-function pointer(type: string, x: number, y: number, pointerType = "mouse"): PointerEvent {
-  return new PointerEvent(type, {
-    pointerId: 1,
-    isPrimary: true,
-    pointerType,
-    clientX: x,
-    clientY: y,
-    button: 0,
-    bubbles: true,
-    cancelable: true,
-  });
-}
-
-function touchPoint(identifier: number, x: number, y: number, target: EventTarget): Touch {
-  return {
-    identifier,
-    target,
-    clientX: x,
-    clientY: y,
-    screenX: x,
-    screenY: y,
-    pageX: x,
-    pageY: y,
-    radiusX: 1,
-    radiusY: 1,
-    rotationAngle: 0,
-    force: 1,
-  } as Touch;
-}
-
-function touchEvent(type: string, touches: Touch[], changedTouches = touches): TouchEvent {
-  const event = new TouchEvent(type, { bubbles: true, cancelable: true });
-  Object.defineProperties(event, {
-    touches: { value: touches },
-    targetTouches: { value: touches },
-    changedTouches: { value: changedTouches },
-  });
-  return event;
-}
 
 const source = await Bun.file(new URL("./full-terminal-scroll.ts", import.meta.url)).text();
 
 describe("complete-terminal remote scroll", () => {
+  test("a local pan stays local after reaching a mouse-reporting live screen until release", () => {
+    const host = document.createElement("div");
+    const calls: string[] = [];
+    let position = 98;
+    const stop = bindHostScroll(host, () => calls.push("remote"), () => undefined, {
+      wheelReported: () => position === 100,
+      historyScroll: () => position === 100 ? undefined : (direction, lines) => {
+        position = Math.min(100, position + (direction === "down" ? lines : -lines));
+        calls.push(`history:${position}`);
+      },
+      linePx: () => 20,
+    });
+    const drag = () => {
+      host.dispatchEvent(pointer("pointerdown", 90, 300, "touch"));
+      host.dispatchEvent(touchEvent("touchstart", [touchPoint(1, 90, 300, host)]));
+      for (const top of [260, 220, 300, 180]) host.dispatchEvent(touchEvent("touchmove", [touchPoint(1, 90, top, host)]));
+      host.dispatchEvent(touchEvent("touchend", [], [touchPoint(1, 90, 180, host)]));
+    };
+    drag();
+    expect(calls).toEqual(["history:100", "history:100", "history:96", "history:100"]);
+    calls.length = 0;
+    drag();
+    expect(calls).toEqual(["remote", "remote", "remote", "remote"]);
+    stop();
+  });
+
+  test("opening a sibling compose field brakes a fling before the next frame", async () => {
+    const root = document.createElement("div");
+    root.className = "full-terminal-root";
+    const host = document.createElement("div");
+    const input = document.createElement("textarea");
+    root.append(host, input);
+    appRoot().append(root);
+    let calls = 0;
+    const stop = bindHostScroll(host, () => { calls++; }, () => undefined, { canGlide: () => true });
+    const fling = () => {
+      host.dispatchEvent(pointer("pointerdown", 50, 30, "touch"));
+      host.dispatchEvent(pointer("pointermove", 50, 130, "touch"));
+      host.dispatchEvent(pointer("pointerup", 50, 130, "touch"));
+    };
+    try {
+      fling();
+      await Bun.sleep(80);
+      expect(calls).toBeGreaterThan(1);
+      fling();
+      input.focus();
+      const focused = calls;
+      await Bun.sleep(80);
+      expect(calls).toBe(focused);
+    } finally { stop(); }
+  });
+
   test("a zoomed page can pan and pinch without remote scroll or terminal clicks", () => {
     const originalViewport = Object.getOwnPropertyDescriptor(happy, "visualViewport");
     const viewport = { scale: 2 };
@@ -678,114 +684,5 @@ describe("complete-terminal remote scroll", () => {
     expect(host.scrollTop).toBe(41);
     stop();
     host.remove();
-  });
-
-  test("the on-screen rail offers wheel and page-key scrolling", () => {
-    const calls: Call[] = [];
-    let pageLines = 23;
-    const rail = paintRail((direction, lines, source) => {
-      calls.push({ direction, lines, source });
-    }, () => pageLines);
-    const buttons = [...rail.querySelectorAll("button")] as HTMLButtonElement[];
-    expect(buttons.map((el) => el.getAttribute("aria-label"))).toEqual([
-      "向上滚动",
-      "上一页",
-      "下一页",
-      "向下滚动",
-    ]);
-    act(() => buttons[1].dispatchEvent(pointer("pointerdown", 10, 10)));
-    pageLines = 31;
-    act(() => buttons[2].dispatchEvent(pointer("pointerdown", 10, 10)));
-    expect(calls).toEqual([
-      { direction: "up", lines: 23, source: "page_key" },
-      { direction: "down", lines: 31, source: "page_key" },
-    ]);
-    unmountReact();
-  });
-
-  test("keyboard activation fires once without duplicating pointer or Space clicks", () => {
-    const calls: Call[] = [];
-    const rail = paintRail((direction, lines, source) => {
-      calls.push({ direction, lines, source });
-    }, () => 19);
-    const [lineUp, pageUp] = [...rail.querySelectorAll("button")] as HTMLButtonElement[];
-
-    act(() => {
-      lineUp.dispatchEvent(pointer("pointerdown", 10, 10));
-      lineUp.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-      pageUp.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
-    });
-    const spaceDown = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
-    const spaceRepeat = new KeyboardEvent("keydown", { key: " ", repeat: true, bubbles: true, cancelable: true });
-    const spaceUp = new KeyboardEvent("keyup", { key: " ", bubbles: true, cancelable: true });
-    act(() => {
-      lineUp.dispatchEvent(spaceDown);
-      lineUp.dispatchEvent(spaceRepeat);
-    });
-    expect(calls).toHaveLength(2);
-    act(() => lineUp.dispatchEvent(spaceUp));
-
-    expect(calls).toEqual([
-      { direction: "up", lines: 3, source: "wheel" },
-      { direction: "up", lines: 19, source: "page_key" },
-      { direction: "up", lines: 3, source: "wheel" },
-    ]);
-    expect(spaceDown.defaultPrevented).toBeTrue();
-    expect(spaceRepeat.defaultPrevented).toBeTrue();
-    expect(spaceUp.defaultPrevented).toBeTrue();
-    unmountReact();
-  });
-
-  test("all four rail buttons consume touch and compatibility clicks without reaching the terminal", () => {
-    const calls: Call[] = [];
-    const rail = paintRail((direction, lines, source) => calls.push({ direction, lines, source }), () => 19);
-    const host = rail.parentElement!;
-    const escaped: string[] = [];
-    const record = (event: Event) => escaped.push(event.type);
-    const types = ["pointerdown", "touchstart", "pointerup", "touchend", "mousedown", "mouseup", "click"];
-    types.forEach((type) => host.addEventListener(type, record));
-    const stopHost = bindHostScroll(host, () => escaped.push("host scroll"), () => undefined);
-    try {
-      for (const button of rail.querySelectorAll("button")) {
-        // The icon, not the button itself, is the usual hit target on a phone.
-        const target = button.querySelector("svg")!;
-        const touch = touchPoint(1, 10, 10, target);
-        const events = [
-          pointer("pointerdown", 10, 10, "touch"),
-          touchEvent("touchstart", [touch]),
-          pointer("pointerup", 10, 10, "touch"),
-          touchEvent("touchend", [], [touch]),
-          ...["mousedown", "mouseup", "click"].map((type) =>
-            new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })),
-        ];
-        act(() => events.forEach((event) => target.dispatchEvent(event)));
-        expect(events.every((event) => event.defaultPrevented)).toBeTrue();
-      }
-      expect(escaped).toEqual([]);
-      expect(calls).toEqual([
-        { direction: "up", lines: 3, source: "wheel" },
-        { direction: "up", lines: 19, source: "page_key" },
-        { direction: "down", lines: 19, source: "page_key" },
-        { direction: "down", lines: 3, source: "wheel" },
-      ]);
-    } finally {
-      stopHost();
-      types.forEach((type) => host.removeEventListener(type, record));
-    }
-  });
-
-  test("bindScrollHold cancels repeat timers on dispose even while connected", async () => {
-    const el = document.createElement("button");
-    document.body.append(el);
-    const calls: number[] = [];
-    const stop = bindScrollHold(el, () => calls.push(1));
-    el.dispatchEvent(pointer("pointerdown", 10, 10));
-    expect(calls).toEqual([1]);
-    stop();
-    await new Promise((resolve) => setTimeout(resolve, 520));
-    expect(calls).toEqual([1]);
-    el.dispatchEvent(pointer("pointerdown", 10, 10));
-    expect(calls).toEqual([1]);
-    el.remove();
   });
 });

@@ -30,14 +30,11 @@ import { messageCopy } from "../../../lib/notices";
 import { hardwareKeyboard, hasTouch } from "../../../app/input-mode";
 import { sessionMayTakeFocus } from "../focus";
 import {
-  bindFontPinch,
   clamp,
-  cssCellOf,
   frameMatchesGrid,
   FULL_TERM_FONT_FAMILY,
   measureGlyphHeight,
   pitchLineHeight,
-  terminalCellAt,
   terminalCellPoint,
   terminalGridSize,
   terminalMount,
@@ -52,8 +49,10 @@ import {
   type TerminalKeyboard,
 } from "./full-terminal-input";
 import { setFullTerminalInputMode, submitFullTerminalCompose, type FullTerminalControlsOptions } from "./full-terminal-compose";
-import { bindTerminalCopyKey, copyTerminalSelection } from "./full-terminal-copy";
-import { bindHostScroll, pageLineCount, reportsWheel, type ScrollAt } from "./full-terminal-scroll";
+import { copyTerminalSelection } from "./full-terminal-copy";
+import { bindTerminalGestures } from "./full-terminal-gestures";
+import { readTerminalFont, storeTerminalFont } from "./full-terminal-font";
+import { pageLineCount, type ScrollAt } from "./full-terminal-scroll";
 import { attachFullTerminalHost, attachedFullTerminalFileOpener, clearFullTerminalAttach, connectFullTerminalEngine, fullTerminalOwnerKey } from "./full-terminal-engine";
 import { releaseFullTerminalScreen } from "./full-terminal-screen";
 import { createTerminalCommandPump, type TerminalCommandPump, type TerminalInputQueueOptions } from "./full-terminal-command";
@@ -86,14 +85,12 @@ let terminal: Terminal | null = null;
 let fitAddon: FitAddon | null = null;
 let noteIcons: ((bytes: Uint8Array) => void) | null = null;
 let resizeObserver: ReturnType<typeof observeHostResize> = null;
-let unbindScroll: (() => void) | null = null;
-let unbindPinch: (() => void) | null = null;
-let unbindCopy: (() => void) | null = null;
+let gestures: ReturnType<typeof bindTerminalGestures> | null = null;
+let releaseWebgl: (() => void) | undefined;
 let releaseConnection: (() => void) | undefined;
 let keyboard: TerminalKeyboard | null = null;
 let lockedFont: number | null = null;
 let fitting = false;
-let pinchResizeTimer = 0;
 let mounting = false;
 let cancelMount: (() => void) | null = null;
 let rendererVersion = 0;
@@ -154,6 +151,7 @@ function fit(): { cols: number; rows: number; cellWidth: number; cellHeight: num
 }
 
 function stopCommandPump(): void {
+  gestures?.cancel();
   commandPump?.stop();
   commandPump = null;
 }
@@ -190,16 +188,6 @@ function sendComposedInput(text: string, enter: boolean): boolean {
   return submitFullTerminalCompose(text, enter, Boolean(bridgeId && !opening && commandPump && !composeBlock()), sendInput);
 }
 
-function terminalGrid(): { cols: number; rows: number } {
-  return { cols: terminal?.cols || 80, rows: terminal?.rows || 24 };
-}
-
-function cellAt(clientX: number, clientY: number): ScrollAt | undefined {
-  const host = appRoot().querySelector(".full-terminal-host") as HTMLElement | null;
-  if (!terminal || !host) return;
-  return terminalCellAt(host, terminalGrid(), clientX, clientY);
-}
-
 function closeTerminalKeyboard(): void {
   keyboard?.close();
   emitFullTerminalView();
@@ -226,7 +214,7 @@ function caretPoint(): { x: number; y: number } | null {
   const host = appRoot().querySelector(".full-terminal-host") as HTMLElement | null;
   if (!terminal || !host) return null;
   const buffer = terminal.buffer.active;
-  return terminalCellPoint(host, terminalGrid(), { column: buffer.cursorX, row: buffer.cursorY });
+  return terminalCellPoint(host, terminal, { column: buffer.cursorX, row: buffer.cursorY });
 }
 
 function sendPadKey(key: string, source?: HTMLElement | null): void {
@@ -250,30 +238,16 @@ function bindInput(host: HTMLElement): void {
   terminal.onResize(() => {
     if (!fitting && fittedSize) requestResize(fittedSize);
   });
-  unbindScroll?.();
-  unbindScroll = bindHostScroll(host, sendFullTerminalScroll, cellAt, {
-    scrollOwner: () => `${bridgeVersion}:${terminal?.buffer.active.type}:${terminal?.modes.mouseTrackingMode}`,
-    // Fixed columns pan, and so do columns the inspector is covering.
-    panXScroller: () => host.classList.contains("is-pan") ? host.querySelector<HTMLElement>(".full-terminal-pan") : null,
-    wheelReported: () => reportsWheel(terminal?.modes.mouseTrackingMode),
-    linePx: () => (terminal ? cssCellOf(terminal)?.height ?? 0 : 0),
-    pageLines: pageScrollLines,
-  });
-  unbindCopy?.();
-  unbindCopy = bindTerminalCopyKey(host, () => terminal);
-  unbindPinch?.();
-  unbindPinch = bindFontPinch(
-    host,
-    () => lockedFont ?? terminal?.options.fontSize ?? termFontPx(),
-    (px) => {
-      lockedFont = px;
-      fit();
-      window.clearTimeout(pinchResizeTimer);
-      pinchResizeTimer = window.setTimeout(() => {
-        if (terminal) requestResize(terminalGridSize(app, terminal, terminal.cols || 80, terminal.rows || 24));
-      }, 120);
+  gestures?.dispose();
+  gestures = bindTerminalGestures(host, terminal, {
+    scroll: sendFullTerminalScroll, pageLines: pageScrollLines,
+    local: () => rawStream && !!bridgeId && !opening,
+    version: () => bridgeVersion, font: () => lockedFont,
+    zoom: px => setTerminalFontLock(px, false),
+    resize: () => {
+      if (terminal) requestResize(terminalGridSize(app, terminal, terminal.cols || 80, terminal.rows || 24));
     },
-  );
+  });
   keyboard = bindXtermKeyboard(host, composeLive() && hardwareKeyboard(), sessionMayTakeFocus);
   emitFullTerminalView();
 }
@@ -313,7 +287,8 @@ async function mount(host: HTMLElement): Promise<void> {
   mounting = false;
   const fileOpener = attachedFullTerminalFileOpener();
   const openFile = fileOpener ? (value: string) => { if (version === rendererVersion) fileOpener(value); } : undefined;
-  const fontPx = termFontPx();
+  lockedFont = readTerminalFont();
+  const fontPx = lockedFont ?? termFontPx();
   terminal = new module.Terminal(fullTerminalOptions({
     // GetConfig may still be pending when the first raw history arrives.
     // Reserve capacity now; only the advertised capability selects local scrolling.
@@ -334,7 +309,7 @@ async function mount(host: HTMLElement): Promise<void> {
   terminal.loadAddon(fitAddon);
   try {
     if (!terminalWebglSupported()) throw new Error(WEBGL_UNAVAILABLE);
-    openWebglTerminal(terminal, module.WebglAddon, terminalMount(host), () => handleRendererContextLoss(version));
+    releaseWebgl = openWebglTerminal(terminal, module.WebglAddon, terminalMount(host), () => handleRendererContextLoss(version));
   } catch (error) {
     if (version !== rendererVersion) return;
     disposeRenderer();
@@ -379,20 +354,16 @@ function disposeRenderer(): void {
   cancelMount?.();
   cancelMount = null;
   stopCommandPump();
-  unbindScroll?.();
-  unbindScroll = null;
-  unbindPinch?.();
-  unbindPinch = null;
-  unbindCopy?.();
-  unbindCopy = null;
+  gestures?.dispose();
+  gestures = null;
+  releaseWebgl?.();
+  releaseWebgl = undefined;
   lockedFont = null;
   noteIcons = null;
   fitting = false;
   remoteGrid = null;
   fittedSize = null;
   fitHold = null;
-  window.clearTimeout(pinchResizeTimer);
-  pinchResizeTimer = 0;
   keyboard?.close();
   keyboard?.destroy();
   keyboard = null;
@@ -518,6 +489,17 @@ async function resyncFullTerminal(): Promise<void> {
 }
 
 export function retryFullTerminal(): void { resync.retry(Boolean(opening || bridgeId), () => { haptic(8); void resumeFullTerminal(); }); }
+
+export function terminalFontLock(): number | null { return lockedFont; }
+
+export function setTerminalFontLock(value: number | null, resize = true): void {
+  lockedFont = value;
+  storeTerminalFont(value);
+  fitHold = null;
+  if (!terminal || !isFullTerminal()) return;
+  const size = fit();
+  if (resize) requestResize(size);
+}
 
 export function setTermFit(next: TermFit, cols: TermCols = termCols()): void {
   if (termFit() === next && termCols() === cols) return;

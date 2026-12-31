@@ -1,6 +1,10 @@
 import { useLayoutEffect, useRef, type ButtonHTMLAttributes } from "react";
 import { composeIME } from "./compose-store";
 
+export function paneComposing(root: ParentNode): boolean {
+  return composeIME() || !!root.querySelector(".full-terminal-host.is-composing");
+}
+
 /** Keep pad presses from moving focus away from an active IME composition or selection. */
 export function preventComposeBlur(event: Event): void {
   // Cancelling touch pointerdown suppresses the click in WebKit. The

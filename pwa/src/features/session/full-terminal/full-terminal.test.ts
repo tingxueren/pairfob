@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 const source = await Bun.file(new URL("./full-terminal.ts", import.meta.url)).text();
+const gestures = await Bun.file(new URL("./full-terminal-gestures.ts", import.meta.url)).text();
 const fitController = await Bun.file(new URL("./full-terminal-fit-controller.ts", import.meta.url)).text();
 const shell = await Bun.file(new URL("./full-terminal-view.ts", import.meta.url)).text();
 const stateView = await Bun.file(new URL("./full-terminal-state.ts", import.meta.url)).text();
@@ -64,7 +65,7 @@ describe("complete-terminal chrome stays a distinct surface", () => {
   test("guided compose stays off the live xterm root", async () => {
     expect(source).not.toContain("dockNode");
     expect(source).not.toContain("composeForm");
-    expect(source).toContain("bindHostScroll(");
+    expect(gestures).toContain("bindHostScroll(");
     expect(source).toContain("sendFullTerminalScroll");
     expect(source).not.toContain("syncFullTerminalControls");
     expect(source).not.toContain("paintFullTerminalScreen");
@@ -75,12 +76,12 @@ describe("complete-terminal chrome stays a distinct surface", () => {
     expect(stateView).not.toContain("fullTerminalStateLayer");
     expect(stateView).not.toContain("syncFullTerminalState");
     expect(fitController).toContain("pickFontSize");
-    expect(source).toContain("bindFontPinch");
+    expect(gestures).toContain("bindFontPinch");
     expect(source).toContain("document.fonts");
     expect(fitController).toContain("Math.floor(width / cell.width)");
     expect(fitController).toContain("ptyCols(colsIn(room.width), mode, targetCols)");
     expect(fitController).toContain("panePtySize(openPaneId(), boardLayouts(), liveAgents())");
-    expect(source).toContain("panXScroller");
+    expect(gestures).toContain("panXScroller");
     const host = await Bun.file(new URL("./full-terminal-host.tsx", import.meta.url)).text();
     expect(host).toContain("full-terminal-pan");
     expect(host).toContain("full-terminal-canvas");

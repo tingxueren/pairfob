@@ -93,6 +93,43 @@ afterEach(async () => {
 
 (await import("../../../../test-support/terminal-compose")).withReadyTerminalCompose();
 
+test("an unfinished Live xterm composition rejects a selection before changing input mode", async () => {
+  const { appendTerminalSelection } = await import("./full-terminal-compose");
+  const host = document.createElement("div");
+  host.className = "full-terminal-host is-composing";
+  appRoot().append(host);
+  setComposeLive(true);
+  expect(composeIME()).toBeFalse();
+  expect(appendTerminalSelection(appRoot(), "selection")).toBeFalse();
+  expect(composeLive()).toBeTrue();
+  expect(composeDraft()).toBe("");
+});
+
+test("appending a selection revokes an upload wait and any blocked-file confirmation", async () => {
+  const { appendTerminalSelection } = await import("./full-terminal-compose");
+  const gate = await import("../guided/send-gate");
+  let settled!: () => void;
+  const sent: string[] = [];
+  const send = () => { sent.push(composeDraft()); };
+  gate.connectSendAttachments({
+    state: () => ({ readyPaths: ["ready"], pending: 0, blocked: 0 }),
+    subscribe: listener => { settled = listener; return () => {}; },
+    markSent() {}, retryBlocked() {}, dropBlocked() {}, acceptPaste: () => false,
+  });
+  setComposeDraft("original");
+  gate.requestSend(send, { readyPaths: [], pending: 1, blocked: 0 });
+  expect(gate.sendGateSnapshot().waiting).toBeTrue();
+  expect(appendTerminalSelection(appRoot(), "selected")).toBeTrue();
+  settled();
+  expect(composeDraft()).toBe("original\nselected");
+  gate.requestSend(send, { readyPaths: [], pending: 0, blocked: 1 });
+  expect(gate.sendGateSnapshot().issue).toBeTrue();
+  expect(appendTerminalSelection(appRoot(), "more")).toBeTrue();
+  await gate.sendWithoutBlocked();
+  expect(gate.sendGateSnapshot()).toEqual({ waiting: false, issue: false });
+  expect(sent).toEqual([]);
+});
+
 describe("complete-terminal compose input", () => {
   test("expanding the pad and submitting settled text preserve the focused textarea", () => {
     setKeysExpanded(false);
@@ -384,6 +421,17 @@ describe("complete-terminal compose input", () => {
     act(() => { (root.querySelector(".dock-keys-btn") as HTMLButtonElement).click(); });
     act(() => { (root.querySelector('[aria-label="插入 /clear"]') as HTMLButtonElement).click(); });
     expect(sent).toEqual([["/clear", false]]);
+  });
+
+  test("switching to Live never delivers commands separated by a draft line break", () => {
+    for (const separator of ["\r", "\n", "\r\n"]) {
+      const text = `echo pending${separator}sample`;
+      setComposeDraft(text);
+      setFullTerminalInputMode(true, () => { throw Error("unexpected PTY write"); }, () => {});
+      expect(composeDraft()).toBe(text);
+      expect(composeLive()).toBeFalse();
+      expect(paneComposeLive("p1")).toBeFalse();
+    }
   });
 
   test("switching modes persists the pane choice and preserves rejected drafts", () => {

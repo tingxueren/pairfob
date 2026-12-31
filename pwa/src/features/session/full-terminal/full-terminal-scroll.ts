@@ -1,5 +1,6 @@
 import { isPageZoomed } from "../../../lib/gesture-boundary";
 import { tapAsMouse } from "./full-terminal-input";
+import { PanVelocity, startGlide } from "./full-terminal-momentum";
 
 /** Pixels of wheel travel that map to one remote TUI line. A notch is not finger travel. */
 export const SCROLL_LINE_PX = 36;
@@ -7,8 +8,16 @@ const ENGAGE_PX = 8;
 const PAN_LINE_THRESHOLD = 0.6;
 /** A wheel that reports lines instead of pixels pans this far per line. */
 const WHEEL_LINE_PX = 32;
+const WHEEL_IDLE_MS = 160;
 const REPEAT_DELAY_MS = 380;
 const REPEAT_EVERY_MS = 90;
+const hosts = new WeakMap<HTMLElement, HostScrollOptions>();
+const encoderWheels = new WeakSet<WheelEvent>();
+
+export function dispatchEncoderWheel(screen: HTMLElement, event: WheelEvent): void {
+  encoderWheels.add(event);
+  screen.dispatchEvent(event);
+}
 /** A still press held this long is a hold, not a tap: it opens no link. */
 const TAP_HOLD_MS = 500;
 
@@ -22,6 +31,13 @@ export type RemoteScroll = (
 
 export type HostScrollOptions = {
   scrollOwner?: () => string;
+  historyScroll?: () => RemoteScroll | undefined;
+  canGlide?: (direction: "up" | "down") => boolean;
+  selection?: {
+    start: (clientX: number, clientY: number) => boolean;
+    drag: (clientX: number, clientY: number) => void;
+    release: () => void;
+  };
   /** When false, touch starts are not canceled before a pan is captured. */
   grabTouch?: boolean;
   /** Active horizontal scroller for an explicit touch/pen pan. */
@@ -55,8 +71,9 @@ export function bindHostScroll(
   scroll: RemoteScroll,
   cellAt: (x: number, y: number) => ScrollAt | undefined,
   opts: HostScrollOptions = {},
-): () => void {
+): (() => void) & { cancel: () => void } {
   const grabTouch = opts.grabTouch !== false;
+  hosts.set(host, opts);
   const tapAsClick = opts.tapAsClick !== false;
   let source: "pointer" | "touch" | null = null;
   let pointer: number | null = null;
@@ -67,14 +84,45 @@ export function bindHostScroll(
   let wheelRemainder = 0;
   let wheelOwner: string | undefined;
   let gestureOwner: string | undefined;
+  let panScroll = scroll;
+  let wheelHistory: RemoteScroll | undefined;
+  let wheelUntil = 0;
+  let wheelBlocked = false;
   let panLinePx = SCROLL_LINE_PX;
   let engaged = false;
   let horizontal = false;
   let panXScroller: HTMLElement | null = null;
   let at: ScrollAt | undefined;
   let startedAt = 0;
+  let finger = false;
+  let caught = false;
+  let selecting = false;
+  let holdTimer = 0;
+  const velocity = new PanVelocity();
+  let stopGlide: (() => void) | null = null;
+  const brake = () => {
+    stopGlide?.();
+    stopGlide = null;
+  };
+  const release = () => {
+    if (!engaged || horizontal || !finger || !opts.canGlide || gestureOwner !== opts.scrollOwner?.()) return;
+    const speed = velocity.release(performance.now());
+    const direction = speed < 0 ? "up" : "down";
+    if (!speed || !opts.canGlide(direction)) return;
+    const anchor = at;
+    const owner = gestureOwner;
+    const advance = panScroll;
+    stopGlide = startGlide(speed, panLinePx, lines => {
+      if (owner !== opts.scrollOwner?.() || !opts.canGlide?.(direction)) return false;
+      if (lines) advance(direction, Math.abs(lines), "wheel", anchor);
+      return true;
+    }, () => { stopGlide = null; });
+  };
 
   const resetGesture = () => {
+    window.clearTimeout(holdTimer);
+    if (selecting) opts.selection?.release();
+    selecting = false;
     source = null;
     pointer = null;
     touch = null;
@@ -90,15 +138,28 @@ export function bindHostScroll(
     id: number,
     point: Pick<PointerEvent, "clientX" | "clientY">,
     canPanX: boolean,
+    isFinger: boolean,
   ) => {
+    caught = !!stopGlide || (nextSource === "touch" && source === "pointer" && caught);
+    brake();
     resetGesture();
     gestureOwner = opts.scrollOwner?.();
+    panScroll = opts.historyScroll?.() ?? scroll;
     source = nextSource;
     if (nextSource === "pointer") pointer = id;
     else touch = id;
     lastX = point.clientX;
     lastY = point.clientY;
     startedAt = performance.now();
+    finger = isFinger;
+    velocity.reset(startedAt);
+    if (finger && !caught && opts.selection) {
+      holdTimer = window.setTimeout(() => {
+        if (source && !engaged && gestureOwner === opts.scrollOwner?.() && !isPageZoomed(host.ownerDocument)) {
+          selecting = !!opts.selection?.start(lastX, lastY);
+        }
+      }, 450);
+    }
     panRemainder = 0;
     // Read once per gesture: one row of this screen is one line of the remote TUI.
     const measured = opts.linePx?.() ?? 0;
@@ -115,9 +176,15 @@ export function bindHostScroll(
       resetGesture();
       return true;
     }
+    if (selecting) {
+      opts.selection?.drag(clientX, clientY);
+      return true;
+    }
     const dx = clientX - lastX;
     const dy = clientY - lastY;
     if (!engaged) {
+      if (finger && opts.selection && Math.hypot(dx, dy) < 10) return false;
+      if (Math.hypot(dx, dy) >= 10) window.clearTimeout(holdTimer);
       if (Math.abs(dy) < ENGAGE_PX && Math.abs(dx) < ENGAGE_PX) return false;
       if (Math.abs(dy) < Math.abs(dx) * 1.2) {
         if (!panXScroller) {
@@ -130,6 +197,7 @@ export function bindHostScroll(
         return false;
       }
       engaged = true;
+      window.clearTimeout(holdTimer);
     }
     lastX = clientX;
     lastY = clientY;
@@ -137,12 +205,13 @@ export function bindHostScroll(
       panXScroller.scrollLeft -= dx;
       return true;
     }
+    if (finger) velocity.move(-dy, performance.now());
     panRemainder -= dy;
     const lines = Math.floor(Math.abs(panRemainder) / panLinePx + (1 - PAN_LINE_THRESHOLD));
     if (!lines) return true;
     const direction = panRemainder < 0 ? "up" : "down";
     panRemainder -= Math.sign(panRemainder) * lines * panLinePx;
-    scroll(direction, Math.min(lines, 40), "wheel", at);
+    panScroll(direction, Math.min(lines, 40), "wheel", at);
     return true;
   };
 
@@ -156,6 +225,7 @@ export function bindHostScroll(
       event.pointerId,
       event,
       event.pointerType === "touch" || event.pointerType === "pen",
+      event.pointerType === "touch",
     );
     if (grabTouch && (event.pointerType === "touch" || event.pointerType === "pen")) event.preventDefault();
   };
@@ -179,7 +249,7 @@ export function bindHostScroll(
     event.preventDefault();
   };
 
-  const isTap = (point: Pick<PointerEvent, "clientX" | "clientY">) => tapAsClick && !engaged
+  const isTap = (point: Pick<PointerEvent, "clientX" | "clientY">) => tapAsClick && !engaged && !caught && !selecting
     && gestureOwner === opts.scrollOwner?.()
     && Math.abs(point.clientX - lastX) < ENGAGE_PX && Math.abs(point.clientY - lastY) < ENGAGE_PX
     && !isPageZoomed(host.ownerDocument);
@@ -189,6 +259,7 @@ export function bindHostScroll(
     const tap = event.type === "pointerup" && isTap(event)
       && (event.pointerType === "touch" || event.pointerType === "pen");
     const held = performance.now() - startedAt >= TAP_HOLD_MS;
+    if (event.type === "pointerup") release();
     resetGesture();
     if (tap) tapAsMouse(host, event, held);
   };
@@ -211,9 +282,10 @@ export function bindHostScroll(
   // That walks shell history or moves an editor's cursor, so the host takes
   // the wheel before xterm sees it and scrolls the pane on the computer.
   const onWheel = (event: WheelEvent) => {
+    if (encoderWheels.has(event)) return;
+    brake();
     const owner = opts.scrollOwner?.();
-    if (owner !== wheelOwner) wheelRemainder = 0;
-    wheelOwner = owner;
+    const now = performance.now();
     const zoom = event.ctrlKey || event.metaKey;
     if (!zoom && panSideways(event)) {
       event.preventDefault();
@@ -221,7 +293,22 @@ export function bindHostScroll(
       return;
     }
     // An app that asked for the mouse gets the wheel from xterm, as reports.
-    if (opts.wheelReported?.()) return;
+    if (!zoom && event.deltaY) {
+      if (now >= wheelUntil) {
+        wheelRemainder = 0;
+        wheelBlocked = false;
+        wheelOwner = owner;
+        wheelHistory = opts.historyScroll?.();
+      }
+      wheelUntil = now + WHEEL_IDLE_MS;
+      if (wheelBlocked || owner !== wheelOwner) {
+        wheelBlocked = true;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
+    if (!wheelHistory && opts.wheelReported?.()) return;
     event.stopPropagation();
     // A pinch or a browser zoom stays the browser's.
     if (zoom) return;
@@ -239,7 +326,8 @@ export function bindHostScroll(
     if (!lines) return;
     const direction = wheelRemainder < 0 ? "up" : "down";
     wheelRemainder %= SCROLL_LINE_PX;
-    scroll(direction, Math.min(lines, event.deltaMode === 2 ? 160 : 40), "wheel", cellAt(event.clientX, event.clientY));
+    const route = wheelHistory ?? scroll;
+    route(direction, Math.min(lines, event.deltaMode === 2 ? 160 : 40), "wheel", cellAt(event.clientX, event.clientY));
   };
 
   const findTouch = (list: TouchList, identifier: number): Touch | null => {
@@ -259,12 +347,13 @@ export function bindHostScroll(
       return;
     }
     if (event.touches.length !== 1) {
+      brake();
       resetGesture();
       return;
     }
     if ((event.target as HTMLElement | null)?.closest?.("button")) return;
     const point = event.touches[0];
-    beginGesture("touch", point.identifier, point, true);
+    beginGesture("touch", point.identifier, point, true, true);
     event.preventDefault();
   };
 
@@ -290,6 +379,7 @@ export function bindHostScroll(
     if (!point) return;
     const tap = isTap(point);
     const held = performance.now() - startedAt >= TAP_HOLD_MS;
+    release();
     resetGesture();
     if (tap) tapAsMouse(host, point, held);
   };
@@ -298,6 +388,13 @@ export function bindHostScroll(
     if (source === "touch") resetGesture();
   };
 
+  const focusRoot = host.closest(".full-terminal-root") ?? host;
+  const controlPress = (event: Event) => {
+    if ((event.target as Element)?.closest?.(".full-terminal-scroll, .full-terminal-pan-bar, .full-terminal-live-focus")) brake();
+  };
+  const controlEvents = ["pointerdown", "touchstart", "click", "keydown"] as const;
+  for (const type of controlEvents) focusRoot.addEventListener(type, controlPress, { capture: true, passive: true });
+  if (opts.canGlide) focusRoot.addEventListener("focusin", brake);
   host.addEventListener("pointerdown", onDown, { passive: false });
   host.addEventListener("pointermove", onMove, { passive: false, capture: true });
   host.addEventListener("pointerup", onUp);
@@ -308,7 +405,18 @@ export function bindHostScroll(
   host.addEventListener("touchmove", onTouchMove, { passive: false });
   host.addEventListener("touchend", onTouchEnd);
   host.addEventListener("touchcancel", onTouchCancel);
-  return () => {
+  const cancel = () => {
+    brake();
+    resetGesture();
+    wheelBlocked = true;
+    wheelHistory = undefined;
+    wheelRemainder = 0;
+  };
+  const dispose = () => {
+    cancel();
+    hosts.delete(host);
+    for (const type of controlEvents) focusRoot.removeEventListener(type, controlPress, true);
+    focusRoot.removeEventListener("focusin", brake);
     host.removeEventListener("pointerdown", onDown);
     host.removeEventListener("pointermove", onMove, { capture: true } as AddEventListenerOptions);
     host.removeEventListener("pointerup", onUp);
@@ -320,6 +428,7 @@ export function bindHostScroll(
     host.removeEventListener("touchend", onTouchEnd);
     host.removeEventListener("touchcancel", onTouchCancel);
   };
+  return Object.assign(dispose, { cancel });
 }
 
 /**
@@ -344,13 +453,19 @@ export function bindScrollHold(element: HTMLElement, fire: () => void): () => vo
   };
   const onDown = (event: PointerEvent) => {
     consume(event);
-    fire();
     stop();
+    const host = element.closest(".full-terminal-scroll")?.parentElement;
+    const options = host && hosts.get(host);
+    const owner = options?.scrollOwner?.();
+    const local = !!options?.historyScroll?.();
+    const stillOwned = () => !host || (options === hosts.get(host) && owner === options?.scrollOwner?.()
+      && local === !!options?.historyScroll?.());
+    fire();
     hold = window.setTimeout(() => {
       if (!element.isConnected) return;
       tick = window.setInterval(() => {
         // A detached button never receives pointerup; see session/keys.ts.
-        if (!element.isConnected) {
+        if (!element.isConnected || !stillOwned()) {
           stop();
           return;
         }

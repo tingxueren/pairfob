@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import { resetBoardTestDOM } from "../../../../test-support/dom";
 import type { Terminal } from "@xterm/xterm";
-import { scrollClientTerminal } from "./full-terminal-client-scroll";
+import { canGlideHistory, scrollClientTerminal } from "./full-terminal-client-scroll";
 
 beforeEach(resetBoardTestDOM);
 
@@ -24,12 +24,36 @@ function setup(type = "normal", mouseTrackingMode = "none", applicationCursorKey
   return { terminal, host, screen, scrolled, inputs };
 }
 
+test("glide never enters a mouse encoder, alternate buffer or past a local boundary", () => {
+  for (const [type, mouse] of [["normal", "none"], ["normal", "drag"], ["alternate", "none"]]) {
+    const { terminal } = setup(type, mouse);
+    const local = type === "normal" && mouse === "none";
+    Object.assign(terminal.buffer.active, { baseY: 9, viewportY: 0 });
+    expect(canGlideHistory(terminal, "up")).toBeFalse();
+    expect(canGlideHistory(terminal, "down")).toBe(local);
+    Object.assign(terminal.buffer.active, { viewportY: 9 });
+    expect(canGlideHistory(terminal, "up")).toBe(local);
+    expect(canGlideHistory(terminal, "down")).toBeFalse();
+  }
+});
+
 test("main-buffer history scrolls locally without sending shell cursor keys", () => {
   const s = setup();
   expect(scrollClientTerminal(s.terminal, s.host, "up", 3, "wheel")).toBeTrue();
   expect(scrollClientTerminal(s.terminal, s.host, "down", 23, "page_key")).toBeTrue();
   expect(s.scrolled).toEqual([-3, 23]);
   expect(s.inputs).toEqual([]);
+});
+
+test("a mouse protocol enabled while viewing local history cannot redirect the wheel", () => {
+  const { terminal, host, screen, inputs, scrolled } = setup("normal", "vt200");
+  Object.assign(terminal.buffer.active, { baseY: 30, viewportY: 10 });
+  const wheels: Event[] = [];
+  screen.addEventListener("wheel", event => wheels.push(event));
+  scrollClientTerminal(terminal, host, "down", 3, "wheel");
+  expect(wheels).toEqual([]);
+  expect(inputs).toEqual([]);
+  expect(scrolled).toEqual([3]);
 });
 
 test("a touch scroll enters xterm's active mouse encoder once per line", () => {
